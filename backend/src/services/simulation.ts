@@ -1,5 +1,6 @@
 import { getDb } from '../db/database';
 import { SimulationInput, SimulationResult, OevkSimResult } from '../types/election';
+import { COLLECTIVE_PARTIES, THRESHOLD, LIST_SEATS, summarizeSeats } from './seats';
 import { dhondt } from './dhondt';
 import { calculateFragmentVotes, aggregateFragmentVotes, OevkCandidateResult } from './fragments';
 
@@ -15,13 +16,6 @@ const PARTY_SUCCESSION: Record<string, string> = {
   egyseges_ellenzek: 'tisza',
   // Ha valaki MSZP/DK/Jobbik/LMP swing-et ad meg de a bázisban egyseges_ellenzek van,
   // az egyseges_ellenzek → tisza konverzió kezeli
-};
-
-/**
- * Visszafelé leképezés: melyik bázis párt felel meg a 2026-os pártnak.
- */
-const PARTY_SUCCESSION_REVERSE: Record<string, string> = {
-  tisza: 'egyseges_ellenzek',
 };
 
 /**
@@ -43,254 +37,191 @@ function normalize(shares: Record<string, number>): void {
   }
 }
 
+/** Egy OEVK bázisadata a 2026-os határok szerint; a pártnevek már a 2026-osak. */
+export interface BaseOevk {
+  oevk_id: string;
+  display_name: string;
+  county: string;
+  /** Párt → egyéni szavazatarány (%) a bázisévben */
+  shares: Record<string, number>;
+}
+
+export interface SimulationBase {
+  year: number;
+  oevks: BaseOevk[];
+  /** Párt → országos listás arány (%) a bázisévben */
+  nationalShares: Record<string, number>;
+}
+
+/** Véletlen eltérés a bizonytalansági futtatásokhoz: OEVK + párt → százalékpont. */
+export type OevkNoise = (oevkIndex: number, party: string, share: number) => number;
+
+/** Országos listás arányok (%), teljes pontossággal. Üres, ha nincs listás adat. */
+export function getNationalShares(year: number): Record<string, number> {
+  const rows = getDb().prepare(`
+    SELECT party_id, SUM(votes) AS votes
+    FROM list_results WHERE election_year = ? AND level = 'national'
+    GROUP BY party_id ORDER BY votes DESC
+  `).all(year) as Array<{ party_id: string; votes: number }>;
+  const total = rows.reduce((s, r) => s + r.votes, 0);
+  const shares: Record<string, number> = {};
+  for (const r of rows) {
+    const party = PARTY_SUCCESSION[r.party_id] || r.party_id;
+    shares[party] = (shares[party] || 0) + (r.votes / total) * 100;
+  }
+  return shares;
+}
+
 /**
- * Fő szimulációs motor.
- *
- * 1. OEVK eredmények: bázisév + uniform swing + egyedi felülírások → győztesek
- * 2. Töredékszavazatok: szimulált OEVK-kból számolva (nem történeti!)
- * 3. Listás mandátumok: listás szavazat + töredék → D'Hondt (93 mandátum, 5% küszöb)
- * 4. Összesítés: OEVK mandátumok + listás mandátumok
+ * Bázisadatok betöltése. A 2018-as és 2022-es eredmény a 2026-os határokra
+ * átszámolt, származtatott táblából (oevk_base_results) jön; 2026-ra a
+ * hivatalos eredmény pártonkénti összege. null, ha nincs az évre teljes adat.
  */
-export function runSimulation(input: SimulationInput): SimulationResult {
+export function loadSimulationBase(baseYear: number): SimulationBase | null {
   const db = getDb();
 
-  // Bázisév OEVK eredményeinek lekérése (2026-os OEVK-kra átszámolva)
-  const baseOevkResults = db.prepare(`
-    SELECT oevk_id_2026, party_id, votes, vote_share_pct, is_winner
-    FROM oevk_results
-    WHERE election_year = ? AND oevk_id_2026 IS NOT NULL
-    ORDER BY oevk_id_2026, votes DESC
-  `).all(input.baseYear) as Array<{
-    oevk_id_2026: string;
-    party_id: string;
-    votes: number;
-    vote_share_pct: number;
-    is_winner: number;
-  }>;
-
-  // OEVK definíciók
-  const oevkDefs = db.prepare(`
+  const defs = db.prepare(`
     SELECT oevk_id, county, display_name
     FROM oevk_definitions
     WHERE valid_to IS NULL OR valid_to >= 2026
     ORDER BY county, oevk_number
-  `).all() as Array<{
-    oevk_id: string;
-    county: string;
-    display_name: string;
-  }>;
+  `).all() as Array<{ oevk_id: string; county: string; display_name: string }>;
 
-  // Csoportosítás OEVK-nként
-  const oevkMap = new Map<string, typeof baseOevkResults>();
-  for (const row of baseOevkResults) {
-    const id = row.oevk_id_2026;
-    if (!oevkMap.has(id)) oevkMap.set(id, []);
-    oevkMap.get(id)!.push(row);
+  let rows = db.prepare(`
+    SELECT oevk_id_2026, party_id, votes FROM oevk_base_results WHERE election_year = ?
+  `).all(baseYear) as Array<{ oevk_id_2026: string; party_id: string; votes: number }>;
+  if (rows.length === 0) {
+    rows = db.prepare(`
+      SELECT oevk_id_2026, party_id, SUM(votes) AS votes
+      FROM oevk_results WHERE election_year = ? AND oevk_id_2026 IS NOT NULL
+      GROUP BY oevk_id_2026, party_id
+    `).all(baseYear) as typeof rows;
   }
 
-  // Auto-swing mód: bázis országos listás arányok kiszámítása
-  // Az OEVK szintű swing = listShares[party] - baseNationalShares[party]
-  let autoSwingValues: Record<string, number> = {};
+  const votesByOevk = new Map<string, Record<string, number>>();
+  for (const row of rows) {
+    const party = PARTY_SUCCESSION[row.party_id] || row.party_id;
+    const votes = votesByOevk.get(row.oevk_id_2026) || {};
+    votes[party] = (votes[party] || 0) + row.votes;
+    votesByOevk.set(row.oevk_id_2026, votes);
+  }
+
+  const oevks: BaseOevk[] = [];
+  for (const def of defs) {
+    const shares = votesByOevk.get(def.oevk_id);
+    if (!shares) return null;
+    normalize(shares);
+    if (!Object.values(shares).some(v => v > 0)) return null;
+    oevks.push({ ...def, shares });
+  }
+
+  const nationalShares = getNationalShares(baseYear);
+  if (oevks.length === 0 || Object.keys(nationalShares).length === 0) return null;
+  return { year: baseYear, oevks, nationalShares };
+}
+
+/**
+ * Fő szimulációs motor — tiszta, determinisztikus függvény (adatbázis nélkül).
+ *
+ * 1. OEVK eredmények: bázisév + swing + egyedi felülírások → győztesek
+ * 2. Töredékszavazatok: szimulált OEVK-kból számolva (nem történeti!)
+ * 3. Listás mandátumok: listás szavazat + töredék → D'Hondt (93 mandátum, 5% küszöb)
+ * 4. Összesítés: OEVK mandátumok + listás mandátumok
+ *
+ * Az "other" (Egyéb) gyűjtőkategória, nem párt: szavazata számít az arányokba,
+ * de nem nyerhet OEVK-t, nem kap listás mandátumot és töredékszavazatot sem.
+ */
+export function simulate(base: SimulationBase, input: SimulationInput, noise?: OevkNoise): SimulationResult {
+  // Swing pártonként: automatikus módban a beállított és a bázis listás arány különbsége
+  const swings: Record<string, number> = {};
   if (input.swingMode === 'auto_swing') {
-    // Bázisév országos listás arányok
-    let baseListRows = db.prepare(`
-      SELECT party_id, SUM(votes) as total_votes
-      FROM list_results WHERE election_year = ? AND level = 'national'
-      GROUP BY party_id
-    `).all(input.baseYear) as Array<{ party_id: string; total_votes: number }>;
-
-    if (baseListRows.length === 0) {
-      // Fallback: egyéni szavazatok összesítése
-      baseListRows = db.prepare(`
-        SELECT party_id, SUM(votes) as total_votes
-        FROM oevk_results WHERE election_year = ?
-        GROUP BY party_id
-      `).all(input.baseYear) as Array<{ party_id: string; total_votes: number }>;
-    }
-
-    const baseTotal = baseListRows.reduce((s, r) => s + r.total_votes, 0);
-    const baseShares: Record<string, number> = {};
-    for (const r of baseListRows) {
-      const displayParty = PARTY_SUCCESSION[r.party_id] || r.party_id;
-      baseShares[displayParty] = (baseShares[displayParty] || 0) +
-        (baseTotal > 0 ? r.total_votes / baseTotal * 100 : 0);
-    }
-
-    // Swing = beállított - bázis
     for (const [party, share] of Object.entries(input.listShares)) {
-      const baseShare = baseShares[party] || 0;
-      autoSwingValues[party] = share - baseShare;
+      swings[party] = share - (base.nationalShares[party] || 0);
     }
+  } else {
+    Object.assign(swings, input.uniformSwing);
   }
 
-  // Listás küszöb meghatározása: mely pártok lépik át az 5%-ot
+  // Az 5%-os küszöb a listás szavazatokra vonatkozik (töredékszavazat nélkül)
   const listShareTotal = Object.values(input.listShares).reduce((a, b) => a + b, 0);
   const eligibleParties = new Set<string>();
   for (const [party, share] of Object.entries(input.listShares)) {
-    if (listShareTotal > 0 && share / listShareTotal >= 0.05) {
+    if (!COLLECTIVE_PARTIES.has(party) && listShareTotal > 0 && share / listShareTotal >= THRESHOLD) {
       eligibleParties.add(party);
     }
   }
+
+  // Szavazatszámok becslése a részvételi arány alapján
+  const oevkVoters = Math.round((ELIGIBLE_VOTERS * input.turnoutPct / 100) / base.oevks.length);
 
   // 1. OEVK szimulációk
   const oevkResults: OevkSimResult[] = [];
   const allFragments: Map<string, number>[] = [];
   const oevkSeats: Record<string, number> = {};
 
-  const oevkIds = oevkDefs.length > 0
-    ? oevkDefs.map(d => d.oevk_id)
-    : Array.from(oevkMap.keys());
-
-  for (const oevkId of oevkIds) {
-    const baseResults = oevkMap.get(oevkId) || [];
-    const def = oevkDefs.find(d => d.oevk_id === oevkId);
-
-    // Swing alkalmazása
+  base.oevks.forEach((oevk, index) => {
+    const overrides = input.oevkOverrides?.[oevk.oevk_id];
     const newShares: Record<string, number> = {};
-
-    if (baseResults.length > 0) {
-      // Van bázisadat: swing alkalmazás
-      for (const result of baseResults) {
-        const baseParty = result.party_id;
-        // A 2026-os párt neve (öröklés): pl. egyseges_ellenzek → tisza
-        const displayParty = PARTY_SUCCESSION[baseParty] || baseParty;
-
-        // Swing keresés
-        let swing: number;
-        if (input.swingMode === 'auto_swing') {
-          // Auto swing: listás arány különbségből számolva
-          swing = autoSwingValues[displayParty] || autoSwingValues[baseParty] || 0;
-        } else {
-          // Manuális uniform swing
-          swing = (input.uniformSwing && input.uniformSwing[displayParty]) ||
-                  (input.uniformSwing && input.uniformSwing[baseParty]) || 0;
-        }
-
-        // Egyedi OEVK felülírás (szintén mindkét névvel)
-        if (input.oevkOverrides?.[oevkId]?.[displayParty]) {
-          swing += input.oevkOverrides[oevkId][displayParty];
-        } else if (input.oevkOverrides?.[oevkId]?.[baseParty]) {
-          swing += input.oevkOverrides[oevkId][baseParty];
-        }
-
-        // Az eredményt a 2026-os párt neve alatt tároljuk
-        newShares[displayParty] = clamp(
-          (result.vote_share_pct || 0) + swing,
-          0,
-          100
-        );
-      }
-    } else {
-      // Nincs bázisadat: listás arányokat használjuk
-      for (const [party, share] of Object.entries(input.listShares)) {
-        let swing = (input.uniformSwing && input.uniformSwing[party]) || 0;
-        if (input.oevkOverrides?.[oevkId]?.[party]) {
-          swing += input.oevkOverrides[oevkId][party];
-        }
-        newShares[party] = clamp(share + swing, 0, 100);
-      }
+    // A bázisban nem indult párt 0%-ról indul: a pozitív swing ott is szavazatot ad neki
+    const parties = new Set([...Object.keys(oevk.shares), ...Object.keys(swings), ...Object.keys(overrides ?? {})]);
+    for (const party of parties) {
+      const share = oevk.shares[party] || 0;
+      const swing = (swings[party] || 0) + (overrides?.[party] || 0);
+      const expected = clamp(share + swing, 0, 100);
+      newShares[party] = noise ? clamp(expected + noise(index, party, expected), 0, 100) : expected;
     }
-
-    // Normalizálás 100%-ra
     normalize(newShares);
 
-    // Szavazatszámok becslése a részvételi arány alapján
-    const oevkVoters = Math.round((ELIGIBLE_VOTERS * input.turnoutPct / 100) / 106);
-    const results: Array<{ party_id: string; vote_share_pct: number; votes: number }> = [];
+    const results = Object.entries(newShares)
+      .filter(([, pct]) => pct > 0)
+      .map(([party, pct]) => ({
+        party_id: party,
+        vote_share_pct: pct,
+        votes: Math.round(oevkVoters * pct / 100),
+      }))
+      .sort((a, b) => b.votes - a.votes);
 
-    for (const [party, pct] of Object.entries(newShares)) {
-      if (pct > 0) {
-        results.push({
-          party_id: party,
-          vote_share_pct: pct,
-          votes: Math.round(oevkVoters * pct / 100),
-        });
-      }
-    }
-
-    results.sort((a, b) => b.votes - a.votes);
-
-    const winnerParty = results.length > 0 ? results[0].party_id : '';
-    const margin = results.length >= 2
-      ? results[0].vote_share_pct - results[1].vote_share_pct
-      : results.length > 0 ? results[0].vote_share_pct : 0;
-
-    // OEVK mandátum
-    if (winnerParty) {
-      oevkSeats[winnerParty] = (oevkSeats[winnerParty] || 0) + 1;
-    }
+    const candidates = results.filter(r => !COLLECTIVE_PARTIES.has(r.party_id));
+    const winnerParty = candidates[0]?.party_id ?? '';
+    const margin = (candidates[0]?.vote_share_pct ?? 0) - (candidates[1]?.vote_share_pct ?? 0);
+    if (winnerParty) oevkSeats[winnerParty] = (oevkSeats[winnerParty] || 0) + 1;
 
     oevkResults.push({
-      oevk_id: oevkId,
-      display_name: def?.display_name || oevkId,
-      county: def?.county || '',
+      oevk_id: oevk.oevk_id,
+      display_name: oevk.display_name,
+      county: oevk.county,
       winner_party: winnerParty,
       results,
       margin,
     });
 
     // 2. Töredékszavazatok kiszámítása
-    const candidates: OevkCandidateResult[] = results.map(r => ({
+    const fragmentInput: OevkCandidateResult[] = candidates.map(r => ({
       party_id: r.party_id,
       votes: r.votes,
       is_independent: false,
     }));
+    allFragments.push(calculateFragmentVotes(fragmentInput, eligibleParties));
+  });
 
-    const oevkFragments = calculateFragmentVotes(candidates, eligibleParties);
-    allFragments.push(oevkFragments);
-  }
+  const fragmentVotes = Object.fromEntries(aggregateFragmentVotes(allFragments));
 
-  // Összesített töredékszavazatok
-  const totalFragments = aggregateFragmentVotes(allFragments);
-  const fragmentVotes: Record<string, number> = {};
-  for (const [party, votes] of totalFragments) {
-    fragmentVotes[party] = votes;
-  }
-
-  // 3. Listás mandátumok D'Hondt módszerrel
+  // 3. Listás mandátumok D'Hondt módszerrel — a küszöböt már a listás arányokon szűrtük
   const totalVoters = Math.round(ELIGIBLE_VOTERS * input.turnoutPct / 100);
   const listVotes = new Map<string, number>();
-
-  for (const [party, share] of Object.entries(input.listShares)) {
-    const directListVotes = Math.round(totalVoters * share / 100);
-    const fragments = fragmentVotes[party] || 0;
-    listVotes.set(party, directListVotes + fragments);
+  for (const party of eligibleParties) {
+    const directListVotes = Math.round(totalVoters * input.listShares[party] / 100);
+    listVotes.set(party, directListVotes + (fragmentVotes[party] || 0));
   }
-
-  const listSeatAllocation = dhondt(listVotes, 93, 0.05);
-  const listSeats: Record<string, number> = {};
-  for (const [party, seats] of listSeatAllocation) {
-    listSeats[party] = seats;
-  }
+  const listSeats = Object.fromEntries(dhondt(listVotes, LIST_SEATS, 0));
 
   // 4. Összesítés
-  const totalSeats: Record<string, number> = {};
-  const allParties = new Set([...Object.keys(oevkSeats), ...Object.keys(listSeats)]);
+  return { oevkResults, oevkSeats, listSeats, fragmentVotes, ...summarizeSeats(oevkSeats, listSeats) };
+}
 
-  for (const party of allParties) {
-    totalSeats[party] = (oevkSeats[party] || 0) + (listSeats[party] || 0);
-  }
-
-  // Többség meghatározása
-  let majority: string | null = null;
-  let supermajority = false;
-
-  for (const [party, seats] of Object.entries(totalSeats)) {
-    if (seats >= 100) {
-      majority = party;
-      if (seats >= 133) {
-        supermajority = true;
-      }
-    }
-  }
-
-  return {
-    totalSeats,
-    oevkResults,
-    oevkSeats,
-    listSeats,
-    fragmentVotes,
-    majority,
-    supermajority,
-  };
+/** Szimuláció az adatbázis bázisadataival. */
+export function runSimulation(input: SimulationInput): SimulationResult {
+  const base = loadSimulationBase(input.baseYear);
+  if (!base) throw new Error(`Nincs teljes bázisadat erre az évre: ${input.baseYear}`);
+  return simulate(base, input);
 }

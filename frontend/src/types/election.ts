@@ -49,6 +49,59 @@ export interface SimulationResult {
   supermajority: boolean;
 }
 
+export interface UncertaintyOptions {
+  runs: number;
+  nationalSigma: number;
+  oevkSigma: number;
+  seed: number;
+}
+
+/** Monte Carlo futtatás eredménye: POST /api/simulate/uncertainty (projekció) */
+export interface UncertaintyResult {
+  options: UncertaintyOptions;
+  seats: Array<{
+    party_id: string;
+    p5: number; p25: number; median: number; p75: number; p95: number; mean: number;
+  }>;
+  majorityThreshold: number;
+  supermajorityThreshold: number;
+  majorityProbability: Record<string, number>;
+  supermajorityProbability: Record<string, number>;
+  noMajorityProbability: number;
+  oevkWinProbability: Array<{ oevk_id: string; display_name: string; probabilities: Record<string, number> }>;
+}
+
+export type BacktestInputSource = 'tenyleges' | 'kutatas';
+
+export interface BacktestOevk {
+  oevk_id: string;
+  display_name: string;
+  county: string;
+  model_winner: string;
+  actual_winner: string;
+  hit: boolean;
+  model_margin: number;
+  actual_margin: number;
+  model_shares: Record<string, number>;
+  actual_shares: Record<string, number>;
+}
+
+/** Modell kontra valóság: GET /api/backtest/:year */
+export interface BacktestResult {
+  year: number;
+  baseYear: number;
+  source: BacktestInputSource;
+  input: SimulationInput;
+  pollAverage: { shares: Record<string, number>; pollCount: number } | null;
+  actualListShares: Record<string, number>;
+  model: SimulationResult;
+  actual: SimulationResult;
+  oevks: BacktestOevk[];
+  hits: number;
+  partyErrors: Array<{ party_id: string; bias: number; mae: number; rmse: number; residualSd: number }>;
+  calibratedOevkSigma: number;
+}
+
 export interface PredictedMP {
   name: string;
   party_id: string;

@@ -59,6 +59,33 @@ CREATE TABLE IF NOT EXISTS oevk_results (
   FOREIGN KEY (party_id) REFERENCES parties(id)
 );
 
+-- SZÁRMAZTATOTT adat: a 2018-as és 2022-es egyéni eredmények a 2026-os OEVK-határokra
+-- összegezve (pártonként). A hivatalos, eredeti határú eredmény az oevk_results-ban marad.
+--   method = 'hivatalos'   : a körzet határa nem változott, az összeg a hivatalos eredmény
+--   method = 'ujraszamolt' : szavazóköri eredményekből újraösszegezve
+-- Feltöltés: scripts/import_oevk_remap.py
+CREATE TABLE IF NOT EXISTS oevk_base_results (
+  election_year INTEGER NOT NULL,
+  oevk_id_2026 TEXT NOT NULL,
+  party_id TEXT NOT NULL,
+  votes INTEGER NOT NULL,
+  vote_share_pct REAL NOT NULL,
+  method TEXT NOT NULL CHECK (method IN ('hivatalos', 'ujraszamolt')),
+  PRIMARY KEY (election_year, oevk_id_2026, party_id),
+  FOREIGN KEY (election_year) REFERENCES elections(year),
+  FOREIGN KEY (party_id) REFERENCES parties(id)
+);
+
+-- Nemzetiségi listán kedvezményesen kiosztott mandátumok: ennyivel kevesebb a
+-- pártlisták között D'Hondt-tal kiosztható hely (93 helyett 92).
+CREATE TABLE IF NOT EXISTS minority_seats (
+  election_year INTEGER PRIMARY KEY,
+  seats INTEGER NOT NULL CHECK (seats >= 0),
+  list_name TEXT NOT NULL,
+  source TEXT NOT NULL,
+  FOREIGN KEY (election_year) REFERENCES elections(year)
+);
+
 -- Listás eredmények — 2006-tól (országos és megyei)
 CREATE TABLE IF NOT EXISTS list_results (
   id INTEGER PRIMARY KEY AUTOINCREMENT,

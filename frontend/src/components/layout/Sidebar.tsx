@@ -2,6 +2,7 @@ import { NavLink } from 'react-router-dom';
 
 const navItems = [
   { to: '/', label: 'Modellezés' },
+  { to: '/modell-valosag', label: 'Modell kontra valóság' },
   { to: '/torteneti', label: 'Történeti' },
   { to: '/kutatasok', label: 'Kutatások' },
 ];

@@ -4,6 +4,7 @@ import Header from './components/layout/Header';
 import Sidebar from './components/layout/Sidebar';
 import SimulationPanel from './components/simulation/SimulationPanel';
 import ElectionComparison from './components/historical/ElectionComparison';
+import ModelVsRealityPage from './components/backtest/ModelVsRealityPage';
 import TrendChart from './components/historical/TrendChart';
 import PollTracker from './components/polls/PollTracker';
 import PollImporter from './components/polls/PollImporter';
@@ -72,6 +73,7 @@ function App() {
           <main className="flex-1 p-6 overflow-hidden">
             <Routes>
               <Route path="/" element={<SimulationPanel onRegisterExport={registerExportHandler} />} />
+              <Route path="/modell-valosag" element={<ModelVsRealityPage parties={parties} />} />
               <Route path="/torteneti" element={<HistoricalPage parties={parties} />} />
               <Route path="/kutatasok" element={<PollsPage parties={parties} />} />
             </Routes>

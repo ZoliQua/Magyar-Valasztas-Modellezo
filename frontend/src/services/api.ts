@@ -1,4 +1,7 @@
-import type { Party, Election, SimulationInput, SimulationResult, MPPrediction, MpRoster } from '../types/election';
+import type {
+  Party, Election, SimulationInput, SimulationResult, MPPrediction, MpRoster,
+  BacktestInputSource, BacktestResult, UncertaintyOptions, UncertaintyResult,
+} from '../types/election';
 
 const BASE_URL = '/api';
 
@@ -30,6 +33,20 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(input),
     }),
+
+  // Mandátumsávok és többségi esélyek (Monte Carlo projekció)
+  simulateUncertainty: (input: SimulationInput, options: Partial<UncertaintyOptions>) =>
+    fetchJson<UncertaintyResult>('/simulate/uncertainty', {
+      method: 'POST',
+      body: JSON.stringify({ input, options }),
+    }),
+
+  // Modell kontra valóság
+  getBacktest: (year: number, source: BacktestInputSource) =>
+    fetchJson<BacktestResult>(`/backtest/${year}?input=${source}`),
+
+  getNationalShares: (year: number) =>
+    fetchJson<Record<string, number>>(`/elections/${year}/national-shares`),
 
   saveSimulation: (name: string, description: string, config: SimulationInput) =>
     fetchJson<{ id: number }>('/simulations', {

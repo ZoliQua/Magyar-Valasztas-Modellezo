@@ -9,6 +9,7 @@ import SeatSummary from '../results/SeatSummary';
 import MajorityIndicator from '../results/MajorityIndicator';
 import OevkResultsTable from '../results/OevkResultsTable';
 import ActualResultOverlay from '../results/ActualResultOverlay';
+import UncertaintyPanel from '../results/UncertaintyPanel';
 import HungaryMap from '../map/HungaryMap';
 import ListDetailPanel from '../results/ListDetailPanel';
 import OevkDetailPanel from '../results/OevkDetailPanel';
@@ -28,6 +29,7 @@ export default function SimulationPanel({ onRegisterExport }: SimulationPanelPro
   const {
     input,
     result,
+    resultInput,
     mpPrediction,
     parties,
     loading,
@@ -66,11 +68,11 @@ export default function SimulationPanel({ onRegisterExport }: SimulationPanelPro
       return;
     }
     const exportFn = async () => {
-      await exportSimulationPdf({ input, result, mpPrediction, parties });
+      await exportSimulationPdf({ input: resultInput ?? input, result, mpPrediction, parties });
     };
     onRegisterExport(exportFn);
     return () => onRegisterExport(null);
-  }, [onRegisterExport, input, result, mpPrediction, parties]);
+  }, [onRegisterExport, input, resultInput, result, mpPrediction, parties]);
 
   const handleRun = useCallback(() => {
     runSimulation();
@@ -123,7 +125,7 @@ export default function SimulationPanel({ onRegisterExport }: SimulationPanelPro
           </div>
           <p className="text-xs text-gray-600">
             {swingMode === 'auto_swing'
-              ? 'Minden OEVK-ban: 2022 bázis + listás arány különbség = swing'
+              ? `Minden OEVK-ban: ${input.baseYear}. évi bázis + listás arány különbség = swing`
               : 'OEVK-kban nincs újraszámolás, csak országos listán'}
           </p>
         </div>
@@ -227,6 +229,10 @@ export default function SimulationPanel({ onRegisterExport }: SimulationPanelPro
               />
             </div>
 
+            {resultInput && (
+              <UncertaintyPanel input={resultInput} partyColors={partyColors} partyNames={partyNames} />
+            )}
+
             <HungaryMap
               oevkResults={result.oevkResults}
               partyColors={partyColors}
@@ -270,6 +276,7 @@ export default function SimulationPanel({ onRegisterExport }: SimulationPanelPro
           county={selectedOevk.county}
           partyColors={partyColors}
           partyNames={partyNames}
+          baseYear={resultInput?.baseYear ?? input.baseYear}
           simulationResult={result?.oevkResults.find(r => r.oevk_id === selectedOevk.oevk_id)}
           onClose={() => setSelectedOevk(null)}
         />

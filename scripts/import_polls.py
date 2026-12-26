@@ -13,10 +13,15 @@ Futtatás:
 """
 
 import re
+import sys
 from bs4 import BeautifulSoup
-from common import get_db, log, download_file
+from common import ensure_schema, get_db, log, download_file
 
 WIKI_URL = "https://en.wikipedia.org/wiki/Opinion_polling_for_the_2026_Hungarian_parliamentary_election"
+
+# A forrás szerint: "percentage of party voters ... undecided responses are removed",
+# azaz a bizonytalanok nélküli, pártválasztó bázis.
+BASIS = "partvalaszto"
 
 # Oszlopfejlécek → parties.id leképezés
 HEADER_PARTY_MAP: dict[str, str] = {
@@ -64,6 +69,7 @@ INSTITUTE_NORMALIZE: dict[str, str] = {
     "iránytű": "Iránytű Intézet",
     "iránytu": "Iránytű Intézet",
     "iránytű intézet": "Iránytű Intézet",
+    "iránytű institute": "Iránytű Intézet",
     "21 kutatóközpont": "21 Kutatóközpont",
     "21. század": "21. Század Intézet",
     "xxi. század": "21. Század Intézet",
@@ -108,13 +114,9 @@ def parse_date(text: str) -> str | None:
         "september": "09", "october": "10", "november": "11", "december": "12",
     }
 
-    # "27-30 Mar 2026" or "27 Mar 2026" or "Mar 2026"
-    match = re.search(r"(\d{1,2})[\s\-–]+(\d{1,2})?\s*(\w+)\s+(\d{4})", text)
-    if match:
-        day = match.group(2) or match.group(1)  # utolsó nap
-        month_name = match.group(3).lower()
-        year = match.group(4)
-        month = months.get(month_name)
+    # "27-30 Mar 2026", "27 Mar 2026", "30 Dec 2025 – 6 Jan 2026": a felmérés utolsó napja
+    for day, month_name, year in reversed(re.findall(r"(\d{1,2})\s*([^\W\d]+)\s+(\d{4})", text)):
+        month = months.get(month_name.lower())
         if month:
             return f"{year}-{month}-{day.zfill(2)}"
 
@@ -143,18 +145,86 @@ def parse_sample_size(text: str) -> int | None:
     return None
 
 
+JOINT_DK_LIST = "dk_mszp_p"
+
+# Az országos táblák címe: "2026", "2022–2023" stb. (2026 áprilisa előtt: "2026 election period")
+NATIONAL_TABLE = re.compile(r"^(20\d\d|20\d\d[–-]20\d\d|2026 election period)$")
+
+
+def expand_grid(rows: list) -> list[list[tuple[str, int]]]:
+    """
+    HTML sorok kiterítése teljes ráccsá a rowspan/colspan figyelembevételével.
+    Minden cella (szöveg, cella-azonosító): az összevont cella minden általa lefedett
+    oszlopban ugyanazzal az azonosítóval szerepel, így nem csúsznak el az oszlopok.
+    """
+    grid: list[list[tuple[str, int]]] = []
+    pending: dict[int, tuple[int, tuple[str, int]]] = {}  # oszlop → (hátralévő sor, cella)
+    cell_id = 0
+    for row in rows:
+        out: list[tuple[str, int]] = []
+        cells = iter(row.find_all(["td", "th"]))
+        while True:
+            col = len(out)
+            if col in pending:
+                left, cell = pending.pop(col)
+                if left > 1:
+                    pending[col] = (left - 1, cell)
+                out.append(cell)
+                continue
+            c = next(cells, None)
+            if c is None:
+                break
+            cell_id += 1
+            cell = (c.get_text(strip=True), cell_id)
+            rowspan = int(c.get("rowspan") or 1)
+            for i in range(int(c.get("colspan") or 1)):
+                out.append(cell)
+                if rowspan > 1:
+                    pending[col + i] = (rowspan - 1, cell)
+        grid.append(out)
+    return grid
+
+
 def identify_party_columns(headers: list[str]) -> dict[int, str]:
-    """Fejléc szövegek alapján pártonkénti oszlop-leképezés."""
+    """
+    Fejléc szövegek alapján pártonkénti oszlop-leképezés. Az első pártoszlop és a
+    "Lead" közötti, külön nem követett pártok (pl. NP, 2RK) az "other"-be tartoznak.
+    """
     party_cols: dict[int, str] = {}
     for i, h in enumerate(headers):
         lower = h.strip().lower()
-        # Több szavas keresés
-        for key, party_id in HEADER_PARTY_MAP.items():
-            if key in lower:
-                if party_id != "_lead":
-                    party_cols[i] = party_id
-                break
+        party_id = next((pid for key, pid in HEADER_PARTY_MAP.items() if key in lower), None)
+        if party_id == "_lead":
+            break
+        if party_id:
+            party_cols[i] = party_id
+        elif party_cols:
+            party_cols[i] = "other"
     return party_cols
+
+
+def parse_party_values(row: list[tuple[str, int]], party_cols: dict[int, str]) -> dict[str, float] | None:
+    """
+    Egy kutatás pártértékei. Az "other"-be sorolt oszlopok összeadódnak.
+    Összevont cella csak a DK–MSZP–Párbeszéd közös listánál értelmezhető;
+    más összevont értéknél None (a sort kihagyjuk, nem találgatunk).
+    """
+    by_cell: dict[int, list[int]] = {}
+    for col in party_cols:
+        by_cell.setdefault(row[col][1], []).append(col)
+    parties: dict[str, float] = {}
+    for cols in by_cell.values():
+        pct = parse_pct(row[cols[0]][0])
+        if pct is None:
+            continue
+        if len(cols) == 1:
+            party_id = party_cols[cols[0]]
+        elif sorted(party_cols[c] for c in cols) == ["dk", "mszp", "other"]:
+            party_id = JOINT_DK_LIST
+        else:
+            return None
+        parties[party_id] = round(parties.get(party_id, 0) + pct, 2)
+    return parties
 
 
 def normalize_affiliation(text: str) -> str | None:
@@ -178,7 +248,6 @@ KNOWN_AFFILIATIONS: dict[str, str] = {
     "Republikon Intézet": "fuggetlen",
     "21 Kutatóközpont": "fuggetlen",
     "Iránytű Intézet": "fuggetlen",
-    "Iránytű Institute": "fuggetlen",
     "Minerva": "fuggetlen",
     "Forrás Társadalomkutató": "fuggetlen",
     "Vox Populi": "fuggetlen",
@@ -199,7 +268,8 @@ KNOWN_AFFILIATIONS: dict[str, str] = {
 def scrape_en_wiki() -> list[dict]:
     """Angol Wikipedia közvélemény-kutatási táblázatok scraping-je."""
     log.info("Angol Wikipedia oldal letöltése...")
-    path = download_file(WIKI_URL, "wiki_polls_2026_en.html", force=True)
+    # --cached: a korábban letöltött oldalból dolgozik (reprodukálható újraimport)
+    path = download_file(WIKI_URL, "wiki_polls_2026_en.html", force="--cached" not in sys.argv)
 
     with open(path, "r", encoding="utf-8") as f:
         html = f.read()
@@ -213,9 +283,12 @@ def scrape_en_wiki() -> list[dict]:
     institute_affiliation: dict[str, str] = {}
 
     for table_idx, table in enumerate(tables):
-        # Csak az első ~5 táblát nézzük (a pollok ott vannak)
-        if table_idx > 5:
-            break
+        # Csak az országos pártpreferencia-táblák: a koalíciós forgatókönyvek, a
+        # mandátumbecslések és a helyi (budapesti) mérések nem országos százalékok.
+        heading = table.find_previous(["h2", "h3", "h4"])
+        title = heading.get_text(strip=True) if heading else ""
+        if not NATIONAL_TABLE.match(re.sub(r"\[.*?\]", "", title).strip()):
+            continue
 
         rows = table.find_all("tr")
         if len(rows) < 3:
@@ -277,14 +350,10 @@ def scrape_en_wiki() -> list[dict]:
         log.info(f"  Tábla #{table_idx}: {len(party_cols)} párt: {list(party_cols.values())}, {len(rows)} sor")
 
         # Adatsorok
-        for row in rows[1:]:
-            cells = row.find_all(["td", "th"])
-            if len(cells) < 4:
+        for row in expand_grid(rows)[2:]:
+            if len(row) != len(header_texts):
                 continue
-
-            cell_texts = []
-            for c in cells:
-                cell_texts.append(c.get_text(strip=True))
+            cell_texts = [text for text, _ in row]
 
             # Dátum
             date_text = cell_texts[date_col] if date_col < len(cell_texts) else ""
@@ -328,19 +397,20 @@ def scrape_en_wiki() -> list[dict]:
                 sample_size = parse_sample_size(cell_texts[sample_col])
 
             # Pártadatok
-            parties: dict[str, float] = {}
-            for col_idx, party_id in party_cols.items():
-                if col_idx < len(cell_texts):
-                    pct = parse_pct(cell_texts[col_idx])
-                    if pct is not None and 0 < pct <= 80:
-                        if party_id not in parties or pct > parties[party_id]:
-                            parties[party_id] = pct
+            parties = parse_party_values(row, party_cols)
+            if parties is None:
+                log.warning(f"  Kihagyva (értelmezhetetlen összevont cella): {poll_date} {institute}")
+                continue
+            total = sum(parties.values())
+            if parties and not 90 <= total <= 110:
+                log.warning(f"  Kihagyva (összeg {total:.1f}%): {poll_date} {institute} {parties}")
+                continue
 
             if len(parties) >= 2:
                 all_polls.append({
                     "date": poll_date,
                     "institute": institute,
-                    "basis": "biztos_partvalaszto",
+                    "basis": BASIS,
                     "sample_size": sample_size,
                     "affiliation": affiliation,
                     "parties": parties,
@@ -352,6 +422,7 @@ def scrape_en_wiki() -> list[dict]:
 def import_polls_to_db(polls: list[dict]):
     """Adatok importálása az adatbázisba."""
     conn = get_db()
+    ensure_schema(conn)
 
     # Korábbi scrape-elt adatok törlése (Wikipedia forrásúak)
     conn.execute("DELETE FROM polls WHERE source_url LIKE '%wikipedia%'")
@@ -359,7 +430,15 @@ def import_polls_to_db(polls: list[dict]):
     inserted = 0
     skipped = 0
 
-    for poll in polls:
+    seen: set[tuple[str, str]] = set()
+    for poll in sorted(polls, key=lambda p: "tisza" not in p["parties"]):
+        # Egy kutatás (dátum + intézet) egyszer szerepel, a változatokat nem keverjük.
+        # Alternatív forgatókönyveknél az a változat marad, amelyikben a Tisza is szerepel.
+        key = (poll["date"], poll["institute"])
+        if key in seen:
+            skipped += len(poll["parties"])
+            continue
+        seen.add(key)
         for party_id, pct in poll["parties"].items():
             exists = conn.execute(
                 "SELECT id FROM polls WHERE poll_date = ? AND institute = ? AND party_id = ? AND basis = ?",

@@ -262,6 +262,68 @@ def import_2018_from_vtr(conn):
     conn.commit()
 
 
+def _read_archive_xlsx(year: int, suffix: str) -> list[tuple]:
+    """Egy XLSX első munkalapjának sorai a master ZIP adott évi archívumából."""
+    import openpyxl
+
+    path = download_file(MASTER_ZIP_URL, "valasztasi_eredmenyek_1990-2024.zip")
+    with zipfile.ZipFile(path) as outer:
+        inner = zipfile.ZipFile(io.BytesIO(outer.read(f"valasztasi_eredmenyek_1990-2024/{year}_parlamenti.zip")))
+    name = next(n for n in inner.namelist() if n.endswith(suffix))
+    sheet = openpyxl.load_workbook(io.BytesIO(inner.read(name)), read_only=True, data_only=True).worksheets[0]
+    return list(sheet.iter_rows(values_only=True))
+
+
+def _replace_national_list(conn, year: int, totals: dict[str, int]) -> None:
+    total = sum(totals.values())
+    conn.execute("DELETE FROM list_results WHERE election_year = ?", (year,))
+    conn.executemany(
+        """INSERT INTO list_results (election_year, level, county, party_id, votes, vote_share_pct)
+           VALUES (?, 'national', NULL, ?, ?, ?)""",
+        [(year, p, v, round(v / total * 100, 2)) for p, v in sorted(totals.items(), key=lambda x: -x[1])])
+    conn.commit()
+    log.info(f"  {year}: {len(totals)} listás sor, összesen {total} érvényes szavazat")
+
+
+def import_2018_list(conn):
+    """2018-as országos listás eredmény a hivatalos összesítő jegyzőkönyvből (levélszavazatokkal)."""
+    rows = _read_archive_xlsx(2018, "Orsz_listás_erjkv1.xlsx")
+    col = {h: i for i, h in enumerate(rows[0]) if h}
+    valid = next(r[col["ÉRVÉNYES"]] for r in rows[1:] if r[col["ÉRVÉNYES"]])
+    totals: dict[str, int] = {}
+    for r in rows[1:]:
+        if r[col["PÁRT_LISTA"]]:
+            party = normalize_party_name(r[col["PÁRT_LISTA"]])
+            totals[party] = totals.get(party, 0) + int(r[col["PÁRT_LISTA_SZAVAZAT"]])
+        elif r[col["NEMZ_LISTA"]]:
+            totals["other"] = totals.get("other", 0) + int(r[col["NEMZ_LISTA_SZAVAZAT"]])
+    if sum(totals.values()) != int(valid):
+        raise ValueError(f"2018 lista: {sum(totals.values())} ≠ érvényes szavazat {valid}")
+    _replace_national_list(conn, 2018, totals)
+
+
+def complete_2014_list(conn):
+    """
+    2014-es országos lista: szavazóköri + levélszavazatok. A nemzetiségi listák szavazatait
+    a forrás nem sorolja fel, csak az érvényes szavazatok összege tartalmazza: a különbség az "other"-be kerül.
+    """
+    totals: dict[str, int] = {}
+    valid = 0
+    for suffix in ("Listás-szavazás-jkv.xlsx", "Levélben-szavazás-jkv.xlsx"):
+        rows = _read_archive_xlsx(2014, suffix)
+        col = {h: i for i, h in enumerate(rows[0]) if h}
+        for r in rows[1:]:
+            valid += int(r[col["ÉRVÉNYES"]] or 0)
+            if r[col["LISTA"]]:
+                party = normalize_party_name(r[col["LISTA"]])
+                totals[party] = totals.get(party, 0) + int(r[col["SZAVAZAT"]] or 0)
+    minority = valid - sum(totals.values())
+    if not 0 <= minority < valid * 0.01:
+        raise ValueError(f"2014 lista: a pártlistákon felüli különbség nem hihető ({minority})")
+    totals["other"] = totals.get("other", 0) + minority
+    _replace_national_list(conn, 2014, totals)
+
+
 def import_2026(conn):
     """
     2026-os hivatalos jogerős eredmények importálása a VTR JSON API-ból.
@@ -556,9 +618,11 @@ def main():
 
         # 2018 — beágyazva a 2022-es VTR-ben
         import_2018_from_vtr(conn)
+        import_2018_list(conn)
 
         # 2014, 2010, 2006 — master ZIP (ha elérhető)
         import_from_master_zip(conn)
+        complete_2014_list(conn)
 
         # 2026 — hivatalos jogerős eredmény (ha már publikált a szavossz)
         import_2026(conn)

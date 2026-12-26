@@ -14,7 +14,7 @@ export default function ListShareInputs({
   parties, shares, onShareChange, activePreset, onLoadPreset,
 }: ListShareInputsProps) {
   const mainParties = parties.filter(p =>
-    ['fidesz_kdnp', 'tisza', 'mi_hazank', 'dk', 'mkkp', 'other'].includes(p.id)
+    ['fidesz_kdnp', 'tisza', 'mi_hazank', 'dk', 'mkkp', 'other'].includes(p.id) || (shares[p.id] || 0) > 0
   );
   const total = Object.values(shares).reduce((a, b) => a + b, 0);
   const isValid = Math.abs(total - 100) < 0.5;

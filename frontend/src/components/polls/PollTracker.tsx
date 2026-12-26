@@ -30,7 +30,7 @@ function formatHuDate(d: string): string {
 export default function PollTracker({ parties }: PollTrackerProps) {
   const [trendData, setTrendData] = useState<TrendRow[]>([]);
   const [institutes, setInstitutes] = useState<InstituteRow[]>([]);
-  const [basis, setBasis] = useState('biztos_partvalaszto');
+  const [basis, setBasis] = useState('partvalaszto');
   const [affiliation, setAffiliation] = useState<Affiliation>('all');
   const [selectedInstitute, setSelectedInstitute] = useState<string>('all');
   const [loading, setLoading] = useState(false);
@@ -102,7 +102,7 @@ export default function PollTracker({ parties }: PollTrackerProps) {
     const date = data.dateKey as string;
     const institute = data.institute as string;
     const aff = data.affiliation as string | null;
-    const affLabel = aff === 'kormanyparti' ? 'Kormánypárti' : aff === 'fuggetlen' ? 'Független' : '';
+    const affLabel = aff === 'kormanyparti' ? 'Kormánypárti' : aff === 'fuggetlen' ? 'Független/ellenzéki' : '';
 
     return (
       <div className="bg-gray-800 border border-gray-700 rounded-lg shadow-xl p-3 text-xs">
@@ -143,8 +143,8 @@ export default function PollTracker({ parties }: PollTrackerProps) {
           onChange={e => setBasis(e.target.value)}
           className="bg-gray-800 border border-gray-700 rounded px-2 py-1 text-sm text-gray-300"
         >
-          <option value="biztos_partvalaszto">Biztos pártválasztó</option>
           <option value="partvalaszto">Pártválasztó</option>
+          <option value="biztos_partvalaszto">Biztos pártválasztó</option>
           <option value="teljes_nepesseg">Teljes népesség</option>
         </select>
       </div>
@@ -169,7 +169,7 @@ export default function PollTracker({ parties }: PollTrackerProps) {
               : 'bg-gray-800 border-gray-700 text-gray-400 hover:bg-gray-700'
           }`}
         >
-          Független ({institutes.filter(i => i.affiliation === 'fuggetlen').reduce((s, i) => s + i.poll_count, 0)})
+          Független/ellenzéki ({institutes.filter(i => i.affiliation === 'fuggetlen').reduce((s, i) => s + i.poll_count, 0)})
         </button>
         <button
           onClick={() => { setAffiliation('kormanyparti'); setSelectedInstitute('all'); }}
@@ -237,7 +237,7 @@ export default function PollTracker({ parties }: PollTrackerProps) {
         {trendData.length > 0 && (
           <>
             {chartData.length} kutatás {selectedInstitute !== 'all' ? `(${selectedInstitute})` : ''}
-            {affiliation !== 'all' && ` — ${affiliation === 'kormanyparti' ? 'Kormánypárti' : 'Független'}`}
+            {affiliation !== 'all' && ` — ${affiliation === 'kormanyparti' ? 'Kormánypárti' : 'Független/ellenzéki'}`}
           </>
         )}
       </div>
