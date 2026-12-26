@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { getDb } from '../db/database';
+import { getDb, READ_ONLY } from '../db/database';
 
 export const pollsRouter = Router();
 
@@ -35,7 +35,7 @@ pollsRouter.get('/', (req, res) => {
 // ?basis=...  ?affiliation=kormanyparti|fuggetlen|all  ?institute=Medián
 pollsRouter.get('/trend', (req, res) => {
   const db = getDb();
-  const basis = (req.query.basis as string) || 'biztos_partvalaszto';
+  const basis = (req.query.basis as string) || 'partvalaszto';
   const affiliation = req.query.affiliation as string | undefined;
   const institute = req.query.institute as string | undefined;
 
@@ -64,7 +64,7 @@ pollsRouter.get('/trend', (req, res) => {
 pollsRouter.get('/institutes', (_req, res) => {
   const db = getDb();
   const rows = db.prepare(`
-    SELECT institute, affiliation, COUNT(*) as poll_count
+    SELECT institute, affiliation, COUNT(DISTINCT poll_date) as poll_count
     FROM polls
     GROUP BY institute, affiliation
     ORDER BY poll_count DESC
@@ -74,8 +74,15 @@ pollsRouter.get('/institutes', (_req, res) => {
 
 // POST /api/polls/import — CSV import
 pollsRouter.post('/import', (req, res) => {
+  if (READ_ONLY) {
+    res.status(503).json({
+      error: 'A kutatások importálása ebben a környezetben nem érhető el (írásvédett adatbázis).',
+    });
+    return;
+  }
+
   const db = getDb();
-  const { rows } = req.body as { rows: Array<{
+  const { rows } = (req.body ?? {}) as { rows: Array<{
     date: string;
     institute: string;
     basis: string;
@@ -93,6 +100,14 @@ pollsRouter.post('/import', (req, res) => {
   const validBases = ['teljes_nepesseg', 'partvalaszto', 'biztos_partvalaszto'];
   const knownFields = ['date', 'institute', 'basis', 'sample_size', 'margin_of_error', 'source_url'];
 
+  const knownParties = new Set(
+    (db.prepare('SELECT id FROM parties').all() as Array<{ id: string }>).map(p => p.id)
+  );
+
+  // Újraimportnál nem duplikálunk: a meglévő (dátum, intézet, bázis, párt) sort lecseréljük
+  const remove = db.prepare(
+    'DELETE FROM polls WHERE poll_date = ? AND institute = ? AND basis = ? AND party_id = ?'
+  );
   const insert = db.prepare(`
     INSERT INTO polls (poll_date, institute, basis, party_id, support_pct, sample_size, margin_of_error, source_url)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?)
@@ -115,10 +130,25 @@ pollsRouter.post('/import', (req, res) => {
         continue;
       }
 
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(row.date) || isNaN(Date.parse(row.date))) {
+        errors.push(`Sor ${i + 1}: érvénytelen dátum (ÉÉÉÉ-HH-NN kell)`);
+        continue;
+      }
+
       // Party columns: anything not in knownFields
       for (const [key, value] of Object.entries(row)) {
         if (knownFields.includes(key)) continue;
         if (typeof value !== 'number') continue;
+        if (!knownParties.has(key)) {
+          errors.push(`Sor ${i + 1}: ismeretlen párt: ${key}`);
+          continue;
+        }
+        if (!Number.isFinite(value) || value < 0 || value > 100) {
+          errors.push(`Sor ${i + 1}: érvénytelen százalék (${key})`);
+          continue;
+        }
+
+        remove.run(row.date, row.institute, row.basis, key);
 
         insert.run(
           row.date,

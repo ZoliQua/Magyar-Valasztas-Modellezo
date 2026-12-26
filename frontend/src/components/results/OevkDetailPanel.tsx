@@ -4,10 +4,12 @@ import type { OevkSimResult } from '../../types/election';
 interface CandidateResult {
   election_year: number;
   party_id: string;
-  candidate_name: string;
+  candidate_name: string | null;
   votes: number;
   vote_share_pct: number;
   is_winner: number;
+  /** 1 = szavazókörökből a 2026-os határokra átszámolt, nem hivatalos OEVK-eredmény */
+  derived?: number;
   party_name: string;
   party_color: string;
 }
@@ -32,6 +34,8 @@ interface OevkDetailPanelProps {
   county: string;
   partyColors: Record<string, string>;
   partyNames: Record<string, string>;
+  /** A projekció báziséve */
+  baseYear: number;
   simulationResult?: OevkSimResult;
   onClose: () => void;
 }
@@ -72,7 +76,7 @@ function ResultBar({ rank, name, subtext, color, pct, votes, highlight, badge }:
 }
 
 export default function OevkDetailPanel({
-  oevkId, displayName, county, partyColors, partyNames, simulationResult, onClose,
+  oevkId, displayName, county, partyColors, partyNames, simulationResult, baseYear, onClose,
 }: OevkDetailPanelProps) {
   const [history, setHistory] = useState<HistoryData>({ egyeni: {}, listas: {} });
   const [loading, setLoading] = useState(true);
@@ -240,7 +244,7 @@ export default function OevkDetailPanel({
               )}
 
               <div className="text-xs text-gray-600 mt-3">
-                A projekció a 2022. évi egyéni eredményekre alkalmazott uniform swing modell alapján készül. Nem valós előrejelzés.
+                A projekció a {baseYear}. évi, a 2026-os határokra átszámolt egyéni eredményekre alkalmazott uniform swing modell alapján készül. Nem valós előrejelzés.
               </div>
             </div>
           ) : mode === 'egyeni' ? (
@@ -249,12 +253,18 @@ export default function OevkDetailPanel({
               <div className="text-center text-gray-500 py-8">Nincs egyéni eredmény {activeYear}-ból.</div>
             ) : (
               <div className="space-y-2">
+                {egyeniData.some(c => c.derived) && (
+                  <div className="text-xs text-amber-200/80 bg-amber-900/20 border border-amber-800/40 rounded p-3">
+                    Átszámolt adat: a körzet határa 2026-ra megváltozott, ezért a {activeYear}. évi szavazóköri
+                    eredményeket a mai határokra összegeztük, pártonként. Nem hivatalos OEVK-eredmény.
+                  </div>
+                )}
                 {egyeniData.map((c, i) => (
                   <ResultBar
                     key={`${c.party_id}-${c.candidate_name}-${i}`}
                     rank={i + 1}
-                    name={c.candidate_name || 'Ismeretlen jelölt'}
-                    subtext={c.party_name}
+                    name={c.derived ? c.party_name : c.candidate_name || 'Ismeretlen jelölt'}
+                    subtext={c.derived ? 'Átszámolt egyéni szavazat' : c.party_name}
                     color={c.party_color || '#666'}
                     pct={c.vote_share_pct}
                     votes={c.votes}
@@ -293,7 +303,7 @@ export default function OevkDetailPanel({
         {!isProjection && (
           <div className="px-5 py-3 border-t border-gray-800 flex justify-between text-sm">
             <span className="text-gray-500">
-              {mode === 'egyeni' ? `${egyeniData.length} jelölt` : `${listasData.length} párt`}
+              {mode === 'egyeni' ? `${egyeniData.length} ${egyeniData.some(c => c.derived) ? 'párt' : 'jelölt'}` : `${listasData.length} párt`}
             </span>
             <span className="font-data text-gray-400">
               {mode === 'egyeni'

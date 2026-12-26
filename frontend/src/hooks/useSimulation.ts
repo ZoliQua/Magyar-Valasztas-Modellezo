@@ -21,6 +21,8 @@ const DEFAULT_INPUT: SimulationInput = {
 export function useSimulation() {
   const [input, setInput] = useState<SimulationInput>(DEFAULT_INPUT);
   const [result, setResult] = useState<SimulationResult | null>(null);
+  /** A megjelenített eredményhez tartozó bemenet (a csúszkák azóta elmozdulhattak) */
+  const [resultInput, setResultInput] = useState<SimulationInput | null>(null);
   const [parties, setParties] = useState<Party[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -31,7 +33,10 @@ export function useSimulation() {
     api.getParties().then(p => {
       setParties(p);
       // Szimuláció és MP predikció egymástól függetlenül
-      api.simulate(DEFAULT_INPUT).then(setResult).catch(() => {});
+      api.simulate(DEFAULT_INPUT).then(res => {
+        setResult(res);
+        setResultInput(DEFAULT_INPUT);
+      }).catch(() => setError('A szimuláció betöltése sikertelen'));
       api.simulateMPs(DEFAULT_INPUT).then(setMpPrediction).catch(() => {});
     }).catch(() => {});
   }, []);
@@ -43,6 +48,7 @@ export function useSimulation() {
     try {
       const res = await api.simulate(simInput);
       setResult(res);
+      setResultInput(simInput);
       if (newInput) setInput(newInput);
       // MP predikció háttérben — nem blokkolja a fő szimulációt
       api.simulateMPs(simInput).then(setMpPrediction).catch(() => {});
@@ -101,41 +107,19 @@ export function useSimulation() {
   /** Preset betöltése: 2018 / 2022 / 2026 tényleges országos listás arányok */
   const loadPreset = useCallback(async (year: number) => {
     try {
-      const res = await fetch(`/api/elections/${year}/national-shares`);
-      if (!res.ok) throw new Error('Preset betöltése sikertelen');
-      const shares: Record<string, number> = await res.json();
+      const shares = await api.getNationalShares(year);
+      // Minden listás párt külön marad (pl. 2018: Jobbik, MSZP, LMP): az "Egyéb"-be
+      // vonva elvesztenék a küszöb feletti mandátumaikat.
+      const listShares: Record<string, number> = { fidesz_kdnp: 0, tisza: 0, mi_hazank: 0, dk: 0, mkkp: 0, ...shares };
+      const named = Object.entries(listShares).reduce((sum, [p, v]) => (p === 'other' ? sum : sum + v), 0);
+      listShares.other = Math.max(0, Math.round((100 - named) * 10) / 10);
 
-      // Összesítés: a kis pártokat "other"-be
-      const mainParties = ['fidesz_kdnp', 'tisza', 'mi_hazank', 'dk', 'mkkp'];
-      const listShares: Record<string, number> = {};
-      let otherTotal = 0;
-
-      for (const [party, pct] of Object.entries(shares)) {
-        if (mainParties.includes(party)) {
-          listShares[party] = Math.round(pct * 10) / 10;
-        } else {
-          otherTotal += pct;
-        }
-      }
-      // Ha valamelyik fő párt hiányzik, 0-t adunk
-      for (const p of mainParties) {
-        if (!(p in listShares)) listShares[p] = 0;
-      }
-      listShares['other'] = Math.round(otherTotal * 10) / 10;
-
-      // Normalizálás 100%-ra
-      const total = Object.values(listShares).reduce((a, b) => a + b, 0);
-      if (Math.abs(total - 100) > 0.5) {
-        const factor = 100 / total;
-        for (const key of Object.keys(listShares)) {
-          listShares[key] = Math.round(listShares[key] * factor * 10) / 10;
-        }
-      }
-
-      setInput(prev => ({ ...prev, listShares }));
+      // 2018-ban más pártok indultak a körzetekben, mint 2022-ben: a saját bázisára van szükség
+      setInput(prev => ({ ...prev, listShares, baseYear: year === 2018 ? 2018 : 2022 }));
       setActivePreset(year);
-    } catch {
-      // Silently fail
+      setError(null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Az előbeállítás betöltése sikertelen');
     }
   }, []);
 
@@ -143,6 +127,7 @@ export function useSimulation() {
     input,
     setInput,
     result,
+    resultInput,
     mpPrediction,
     parties,
     loading,

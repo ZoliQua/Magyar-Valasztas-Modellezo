@@ -29,7 +29,9 @@ A **Magyar Választási Modellező** egy teljes körű, interaktív dashboard a 
 - 🔁 **Képviselői változások** — az aktuális 199 képviselő név szerint a tényleges patkón, és a választás óta történt személycserék idővonala NVB-határozatokkal (29 csere; a frakcióarány változatlan)
 - 👤 **Valódi jelöltek** — 651 regisztrált 2026-os jelölt a vtr.valasztas.hu-ról
 - 📋 **Listás mandátumok** — kattintható pártlisták, OEVK győztesek automatikus kiszűrése
-- 📈 **Közvélemény-kutatások** — 300+ kutatás trendje az angol Wikipediáról
+- 📈 **Közvélemény-kutatások** — 252 kutatás trendje az angol Wikipediáról
+- 🎯 **Modell kontra valóság** — a modell visszamérése a hivatalos 2026-os eredményen, tényleges listás aránnyal vagy a kutatások átlagával, körzetenkénti eltéréssel
+- 🎲 **Bizonytalanság** — mandátumsávok és többségi esélyek 1000 reprodukálható véletlen futtatásból, állítható hibaszórással
 - 📜 **Történeti adatok** — 2014, 2018, 2022 választási eredmények
 - 🔍 **OEVK részletes panel** — jelölt nevek, történeti eredmények, 2026 projekció
 
@@ -59,7 +61,7 @@ A program a 2014 óta érvényes választási rendszert modellezi:
 
 ### Előfeltételek
 
-- 📦 Node.js 18+
+- 📦 Node.js 22
 - 🐍 Python 3.10+ (adatimporthoz)
 - 📀 Git
 
@@ -103,7 +105,10 @@ python import_mps_2026.py
 # OEVK térkép GeoJSON (106 poligon)
 python download_geojson.py
 
-# Közvélemény-kutatások (300+ kutatás az EN Wikipediáról)
+# 2018-as és 2022-es eredmények átszámolása a 2026-os határokra (import_elections.py után)
+python import_oevk_remap.py
+
+# Közvélemény-kutatások (252 kutatás az EN Wikipediáról)
 python import_polls.py
 
 cd ..
@@ -143,6 +148,7 @@ npm run dev
 ├── 📂 scripts/                 # Python adatimport scriptek
 │   ├── common.py               # Közös: DB kapcsolat, párt normalizálás
 │   ├── import_elections.py     # valasztas.hu VTR API + master ZIP
+│   ├── import_oevk_remap.py    # 2018/2022 átszámolása a 2026-os határokra
 │   ├── import_oevk_mapping.py  # 2026-os OEVK települési leképezés
 │   ├── import_candidates_2026.py # 2026-os egyéni jelöltek
 │   ├── import_list_candidates.py # Országos listajelöltek
@@ -164,6 +170,8 @@ npm run dev
 | GET | `/api/elections/:year/actual-result` | Tényleges (hivatalos) eredmény mandátumokkal (pl. 2026) |
 | GET | `/api/elections/:year/oevk` | OEVK eredmények |
 | POST | `/api/simulate` | Szimuláció futtatása |
+| POST | `/api/simulate/uncertainty` | Mandátumsávok és többségi esélyek (Monte Carlo) |
+| GET | `/api/backtest/2026?input=tenyleges\|kutatas` | Modell kontra valóság |
 | GET | `/api/oevk/definitions` | 106 OEVK definíció |
 | GET | `/api/oevk/:id/history` | OEVK történeti + jelölt adatok |
 | GET | `/api/polls` | Közvélemény-kutatások |
@@ -180,8 +188,8 @@ npm run dev
 | 🏛️ [vtr.valasztas.hu/ogy2026](https://vtr.valasztas.hu/ogy2026/) | 2026 jelöltek (651 fő) + hivatalos jogerős eredmény | JSON API |
 | 🏛️ [vtr.valasztas.hu/stat](https://vtr.valasztas.hu/stat) | 2026 OEVK definíciók + települések | JSON API |
 | 🏛️ [static.valasztas.hu](https://static.valasztas.hu/dyn/oevk_data/oevk.json) | OEVK határok (poligonok) | JSON |
-| 📦 [static.valasztas.hu](https://static.valasztas.hu/dyn/letoltesek/valasztasi_eredmenyek_1990-2024.zip) | 2014 listás eredmények | ZIP → XLSX |
-| 📰 [EN Wikipedia](https://en.wikipedia.org/wiki/Opinion_polling_for_the_2026_Hungarian_parliamentary_election) | Közvélemény-kutatások (300+) | HTML scraping |
+| 📦 [static.valasztas.hu](https://static.valasztas.hu/dyn/letoltesek/valasztasi_eredmenyek_1990-2024.zip) | 2014 és 2018 listás, 2018 és 2022 szavazóköri eredmények | ZIP → XLSX |
+| 📰 [EN Wikipedia](https://en.wikipedia.org/wiki/Opinion_polling_for_the_2026_Hungarian_parliamentary_election) | Közvélemény-kutatások (252) | HTML scraping |
 
 ## ⚠️ Figyelmeztetés
 
@@ -190,16 +198,18 @@ npm run dev
 ## 🧪 Tesztek
 
 ```bash
-npm run test                # Backend tesztek (D'Hondt + töredékszavazat)
+npm run test                # Backend tesztek (motor, hivatalos eredmények, adatintegritás)
 npm run build               # Teljes build (backend + frontend)
 ```
+
+Az importálók tesztjei: `python -m unittest discover -s scripts/tests`. A GitHub Actions minden pull requesten lefuttatja a teszteket, a buildet és az `npm audit`-ot (`.github/workflows/ci.yml`).
 
 ## ☁️ Telepítés Vercelre
 
 A projekt Vercelen szerver nélküli (serverless) módban fut:
 
 - A **frontend** statikus buildként szolgálódik ki (`frontend/dist`).
-- A **backend** Express app egyetlen serverless függvényként fut (`api/[...path].ts`), amely a teljes `/api/*` forgalmat kiszolgálja.
+- A **backend** Express app egyetlen serverless függvényként fut (`api/index.ts`), amely a teljes `/api/*` forgalmat kiszolgálja.
 - Az **adatbázis írásvédett**: a deploy egy beépített, kész SQLite pillanatképet tartalmaz (`backend/data/valasztas.db`), amelyet a függvény `readonly` módban nyit. Ezért a szimulációk *mentése* (POST `/api/simulations`) Vercelen nem érhető el — a számítás és minden lekérdezés viszont igen.
 
 A konfiguráció a `vercel.json`-ban van. Az adatok frissítéséhez futtasd újra a Python importot lokálisan, majd commiteld az új `backend/data/valasztas.db` pillanatképet.
@@ -222,7 +232,9 @@ The **Hungarian Election Modeler** is a comprehensive interactive dashboard for 
 - 🔁 **MP changes** — the current 199 MPs by name on the actual-result hemicycle, plus a timeline of seat changes since the election, each backed by a National Election Commission (NVB) decision (29 swaps; party strengths unchanged)
 - 👤 **Real candidates** — 651 registered 2026 candidates from vtr.valasztas.hu
 - 📋 **List mandates** — clickable party lists, OEVK winners automatically filtered out
-- 📈 **Opinion polls** — 300+ polls trending from English Wikipedia
+- 🎯 **Model vs. reality** — backtest of the model against the official 2026 result, fed with actual list shares or the polling average, with per-constituency errors
+- 🎲 **Uncertainty** — seat ranges and majority odds from 1000 reproducible random runs with adjustable error sizes
+- 📈 **Opinion polls** — 252 polls trending from English Wikipedia
 - 📜 **Historical data** — 2014, 2018, 2022 election results
 - 🔍 **Constituency detail panel** — candidate names, historical results, 2026 projection
 
@@ -252,7 +264,7 @@ The program models the electoral system in effect since 2014:
 
 ### Prerequisites
 
-- 📦 Node.js 18+
+- 📦 Node.js 22
 - 🐍 Python 3.10+ (for data import)
 - 📀 Git
 
@@ -281,8 +293,9 @@ python import_elections.py           # Election results (2022 VTR + 2018 + 2014)
 python import_candidates_2026.py     # 2026 candidates (651 registered)
 python import_list_candidates.py     # National list candidates (452 across 6 lists)
 python import_mps_2026.py            # 2026 MPs + later NVB seat changes (scripts/data/mp_changes_2026.json)
+python import_oevk_remap.py          # 2018/2022 results on 2026 boundaries (after import_elections.py)
 python download_geojson.py           # OEVK boundary GeoJSON (106 polygons)
-python import_polls.py               # Opinion polls (300+ from EN Wikipedia)
+python import_polls.py               # Opinion polls (252 from EN Wikipedia)
 
 cd ..
 ```
@@ -304,8 +317,8 @@ npm run dev
 | 🏛️ [vtr.valasztas.hu/ogy2026](https://vtr.valasztas.hu/ogy2026/) | 2026 candidates (651) + official certified result | JSON API |
 | 🏛️ [vtr.valasztas.hu/stat](https://vtr.valasztas.hu/stat) | 2026 OEVK definitions + settlements | JSON API |
 | 🏛️ [static.valasztas.hu](https://static.valasztas.hu/dyn/oevk_data/oevk.json) | OEVK boundaries (polygons) | JSON |
-| 📦 [static.valasztas.hu](https://static.valasztas.hu/dyn/letoltesek/valasztasi_eredmenyek_1990-2024.zip) | 2014 list results | ZIP → XLSX |
-| 📰 [EN Wikipedia](https://en.wikipedia.org/wiki/Opinion_polling_for_the_2026_Hungarian_parliamentary_election) | Opinion polls (300+) | HTML scraping |
+| 📦 [static.valasztas.hu](https://static.valasztas.hu/dyn/letoltesek/valasztasi_eredmenyek_1990-2024.zip) | 2014 and 2018 list, 2018 and 2022 precinct results | ZIP → XLSX |
+| 📰 [EN Wikipedia](https://en.wikipedia.org/wiki/Opinion_polling_for_the_2026_Hungarian_parliamentary_election) | Opinion polls (252) | HTML scraping |
 
 ## ⚠️ Disclaimer
 
@@ -314,16 +327,18 @@ npm run dev
 ## 🧪 Tests
 
 ```bash
-npm run test                # Backend tests (D'Hondt + fragment votes)
+npm run test                # Backend tests (engine, official results, data integrity)
 npm run build               # Full build (backend + frontend)
 ```
+
+Importer tests: `python -m unittest discover -s scripts/tests`. GitHub Actions runs tests, build and `npm audit` on every pull request (`.github/workflows/ci.yml`).
 
 ## ☁️ Deploying to Vercel
 
 The project runs on Vercel in a serverless setup:
 
 - The **frontend** is served as a static build (`frontend/dist`).
-- The **backend** Express app runs as a single serverless function (`api/[...path].ts`) handling all `/api/*` traffic.
+- The **backend** Express app runs as a single serverless function (`api/index.ts`) handling all `/api/*` traffic.
 - The **database is read-only**: the deployment ships a prebuilt SQLite snapshot (`backend/data/valasztas.db`) opened in `readonly` mode. As a result, *saving* simulations (POST `/api/simulations`) is unavailable on Vercel — all computation and queries work normally.
 
 Configuration lives in `vercel.json`. To refresh the data, re-run the Python import locally and commit the updated `backend/data/valasztas.db` snapshot.

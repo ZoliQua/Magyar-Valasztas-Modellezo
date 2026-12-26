@@ -9,3 +9,8 @@ frontend/dist
 backend/dist
 .git
 *.log
+
+.claude
+.playwright-mcp
+.env*
+scripts/tests

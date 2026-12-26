@@ -1,41 +1,72 @@
-import { Router } from 'express';
-import { SimulationInput } from '../types/election';
-import { runSimulation } from '../services/simulation';
+import { Router, Response } from 'express';
+import { runSimulation, loadSimulationBase } from '../services/simulation';
+import { runUncertainty } from '../services/uncertainty';
+import { computeBacktest } from '../services/backtest';
+import { InputError, boundedNumber, parseSimulationInput } from '../services/validateInput';
 import { getDb } from '../db/database';
 
 export const simulateRouter = Router();
 
+/** Tapasztalati érték hiányában használt körzeti szórás (százalékpont) */
+const FALLBACK_OEVK_SIGMA = 4;
+const DEFAULT_NATIONAL_SIGMA = 3;
+
+function sendError(res: Response, err: unknown, context: string): void {
+  if (err instanceof InputError) {
+    res.status(400).json({ error: err.message });
+    return;
+  }
+  // A belső hibaüzenetet csak naplózzuk, a kliensnek nem adjuk ki
+  console.error(context, err);
+  res.status(500).json({ error: `${context}: belső hiba` });
+}
+
+/** A visszamérésből kalibrált szórás; a hivatalos adatokból jön, ezért elég egyszer kiszámolni. */
+let calibratedSigma: number | undefined;
+function defaultOevkSigma(): number {
+  calibratedSigma ??= computeBacktest(2026, 'tenyleges')?.calibratedOevkSigma ?? FALLBACK_OEVK_SIGMA;
+  return calibratedSigma;
+}
+
+function requireBase(baseYear: number) {
+  const base = loadSimulationBase(baseYear);
+  if (!base) throw new InputError(`Nincs teljes bázisadat erre az évre: ${baseYear}`);
+  return base;
+}
+
 // POST /api/simulate — Szimuláció futtatása
 simulateRouter.post('/', (req, res) => {
-  const input = req.body as SimulationInput;
-
-  if (!input.listShares || typeof input.listShares !== 'object') {
-    res.status(400).json({ error: 'Hiányzó listShares mező' });
-    return;
-  }
-  if (!input.baseYear || typeof input.baseYear !== 'number') {
-    res.status(400).json({ error: 'Hiányzó vagy érvénytelen baseYear' });
-    return;
-  }
-  if (!input.turnoutPct || input.turnoutPct < 0 || input.turnoutPct > 100) {
-    res.status(400).json({ error: 'turnoutPct 0 és 100 között kell legyen' });
-    return;
-  }
-
   try {
-    const result = runSimulation(input);
-    res.json(result);
+    const input = parseSimulationInput(req.body);
+    requireBase(input.baseYear);
+    res.json(runSimulation(input));
   } catch (err) {
-    const message = err instanceof Error ? err.message : 'Ismeretlen hiba';
-    res.status(500).json({ error: `Szimuláció hiba: ${message}` });
+    sendError(res, err, 'Szimuláció hiba');
+  }
+});
+
+// POST /api/simulate/uncertainty — Mandátumsávok és többségi esélyek (Monte Carlo)
+simulateRouter.post('/uncertainty', (req, res) => {
+  try {
+    const input = parseSimulationInput(req.body?.input);
+    const o = (req.body?.options ?? {}) as Record<string, unknown>;
+    const options = {
+      runs: Math.round(boundedNumber(o.runs, 'runs', 100, 1000, 1000)),
+      nationalSigma: boundedNumber(o.nationalSigma, 'nationalSigma', 0, 15, DEFAULT_NATIONAL_SIGMA),
+      oevkSigma: boundedNumber(o.oevkSigma, 'oevkSigma', 0, 15, defaultOevkSigma()),
+      seed: Math.round(boundedNumber(o.seed, 'seed', 0, 2 ** 32 - 1, 2026)),
+    };
+    res.json(runUncertainty(requireBase(input.baseYear), input, options));
+  } catch (err) {
+    sendError(res, err, 'Bizonytalansági futtatás hiba');
   }
 });
 
 // POST /api/simulate/mps — 199 képviselő predikció
 simulateRouter.post('/mps', (req, res) => {
-  const input = req.body as SimulationInput;
-
   try {
+    const input = parseSimulationInput(req.body);
+    requireBase(input.baseYear);
     const result = runSimulation(input);
     const db = getDb();
 
@@ -139,7 +170,6 @@ simulateRouter.post('/mps', (req, res) => {
       listSeats: result.listSeats,
     });
   } catch (err) {
-    const message = err instanceof Error ? err.message : 'Ismeretlen hiba';
-    res.status(500).json({ error: `MP predikció hiba: ${message}` });
+    sendError(res, err, 'MP predikció hiba');
   }
 });

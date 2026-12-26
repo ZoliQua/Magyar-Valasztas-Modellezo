@@ -1,6 +1,7 @@
 import { getDb } from '../db/database';
 import { SimulationResult, OevkSimResult } from '../types/election';
 import { dhondt } from './dhondt';
+import { COLLECTIVE_PARTIES, LIST_SEATS, THRESHOLD, summarizeSeats } from './seats';
 import { calculateFragmentVotes, aggregateFragmentVotes, OevkCandidateResult } from './fragments';
 
 /**
@@ -16,7 +17,7 @@ import { calculateFragmentVotes, aggregateFragmentVotes, OevkCandidateResult } f
  *  1. OEVK győztesek: relatív többség (a tárolt is_winner, ill. legtöbb szavazat)
  *  2. Töredékszavazat: vesztesek szavazatai + győztes többlet — a VALÓS OEVK
  *     eredményekből (csak küszöböt átlépő, listát állító pártoknak)
- *  3. Listás mandátumok: listás szavazat + töredék → D'Hondt (93 hely, 5% küszöb)
+ *  3. Listás mandátumok: listás szavazat + töredék → D'Hondt (93 hely, ebből levonva a kedvezményes nemzetiségi mandátum; 5% küszöb)
  *  4. Összesítés: OEVK + listás mandátum
  *
  * @param year - választási év (pl. 2026)
@@ -64,6 +65,9 @@ export function computeActualResult(year: number): SimulationResult | null {
     GROUP BY party_id
   `).all(year) as Array<{ party_id: string; votes: number }>;
 
+  // Listás adat nélkül csak a 106 egyéni mandátum lenne számolható — részeredményt nem adunk ki
+  if (listRows.length === 0) return null;
+
   const listVotesByParty = new Map<string, number>();
   for (const r of listRows) {
     listVotesByParty.set(r.party_id, (listVotesByParty.get(r.party_id) || 0) + r.votes);
@@ -74,8 +78,8 @@ export function computeActualResult(year: number): SimulationResult | null {
   // 'other' (kis pártok + függetlenek gyűjtője) sosem jogosult.
   const eligibleParties = new Set<string>();
   for (const [party, votes] of listVotesByParty) {
-    if (party === 'other') continue;
-    if (totalListVotes > 0 && votes / totalListVotes >= 0.05) {
+    if (COLLECTIVE_PARTIES.has(party)) continue;
+    if (totalListVotes > 0 && votes / totalListVotes >= THRESHOLD) {
       eligibleParties.add(party);
     }
   }
@@ -140,42 +144,19 @@ export function computeActualResult(year: number): SimulationResult | null {
     fragmentVotes[party] = votes;
   }
 
-  // Listás mandátumok: listás szavazat + töredék → D'Hondt
+  // Listás mandátumok: listás szavazat + töredék → D'Hondt a küszöböt elért listák között.
+  // A kedvezményes nemzetiségi mandátum a 93 listás helyből megy el.
+  const minority = db.prepare(
+    `SELECT seats FROM minority_seats WHERE election_year = ?`
+  ).get(year) as { seats: number } | undefined;
+  const minoritySeats = minority?.seats ?? 0;
+
   const dhondtVotes = new Map<string, number>();
-  for (const [party, votes] of listVotesByParty) {
-    if (party === 'other') continue;
-    dhondtVotes.set(party, votes + (fragmentVotes[party] || 0));
+  for (const party of eligibleParties) {
+    dhondtVotes.set(party, listVotesByParty.get(party)! + (fragmentVotes[party] || 0));
   }
+  const listSeats = Object.fromEntries(dhondt(dhondtVotes, LIST_SEATS - minoritySeats, 0));
+  if (minoritySeats > 0) listSeats.nemzetisegi = minoritySeats;
 
-  const listSeatAllocation = dhondt(dhondtVotes, 93, 0.05);
-  const listSeats: Record<string, number> = {};
-  for (const [party, seats] of listSeatAllocation) {
-    listSeats[party] = seats;
-  }
-
-  // Összesítés
-  const totalSeats: Record<string, number> = {};
-  const allParties = new Set([...Object.keys(oevkSeats), ...Object.keys(listSeats)]);
-  for (const party of allParties) {
-    totalSeats[party] = (oevkSeats[party] || 0) + (listSeats[party] || 0);
-  }
-
-  let majority: string | null = null;
-  let supermajority = false;
-  for (const [party, seats] of Object.entries(totalSeats)) {
-    if (seats >= 100) {
-      majority = party;
-      if (seats >= 133) supermajority = true;
-    }
-  }
-
-  return {
-    totalSeats,
-    oevkResults,
-    oevkSeats,
-    listSeats,
-    fragmentVotes,
-    majority,
-    supermajority,
-  };
+  return { oevkResults, oevkSeats, listSeats, fragmentVotes, ...summarizeSeats(oevkSeats, listSeats) };
 }

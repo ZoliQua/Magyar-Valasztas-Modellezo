@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { getDb } from '../db/database';
 import { computeActualResult } from '../services/actualResult';
+import { getNationalShares } from '../services/simulation';
 import { getMpRoster } from '../services/mps';
 
 export const electionsRouter = Router();
@@ -136,36 +137,19 @@ electionsRouter.get('/:year/mps', (req, res) => {
   res.json(roster);
 });
 
-// GET /api/elections/:year/national-shares — Országos listás/egyéni arányok
+// GET /api/elections/:year/national-shares — Országos listás arányok (%)
 electionsRouter.get('/:year/national-shares', (req, res) => {
-  const db = getDb();
   const year = parseInt(req.params.year, 10);
   if (isNaN(year)) {
     res.status(400).json({ error: 'Érvénytelen évszám' });
     return;
   }
 
-  let rows = db.prepare(`
-    SELECT party_id, SUM(votes) as total_votes
-    FROM list_results WHERE election_year = ? AND level = 'national'
-    GROUP BY party_id ORDER BY total_votes DESC
-  `).all(year) as Array<{ party_id: string; total_votes: number }>;
-
-  if (rows.length === 0) {
-    rows = db.prepare(`
-      SELECT party_id, SUM(votes) as total_votes
-      FROM oevk_results WHERE election_year = ?
-      GROUP BY party_id ORDER BY total_votes DESC
-    `).all(year) as Array<{ party_id: string; total_votes: number }>;
+  const shares = getNationalShares(year);
+  if (Object.keys(shares).length === 0) {
+    res.status(404).json({ error: `Nincs országos listás eredmény erre az évre: ${year}` });
+    return;
   }
-
-  const total = rows.reduce((s, r) => s + r.total_votes, 0);
-  const shares: Record<string, number> = {};
-  for (const r of rows) {
-    const pct = total > 0 ? Math.round(r.total_votes / total * 1000) / 10 : 0;
-    const partyId = r.party_id === 'egyseges_ellenzek' ? 'tisza' : r.party_id;
-    shares[partyId] = (shares[partyId] || 0) + pct;
-  }
-
+  for (const party of Object.keys(shares)) shares[party] = Math.round(shares[party] * 10) / 10;
   res.json(shares);
 });

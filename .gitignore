@@ -8,8 +8,7 @@ dist/
 # SQLite tranziens fájlok (WAL/SHM) — sosem verziókövetjük
 *.db-shm
 *.db-wal
-.env
-.env.local
+.env*
 .DS_Store
 *.log
 __pycache__/

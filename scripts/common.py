@@ -7,6 +7,7 @@ Közös segédfüggvények a választási adatimport scriptekhez.
 
 import sqlite3
 import os
+import re
 import logging
 from pathlib import Path
 
@@ -39,6 +40,13 @@ def get_db() -> sqlite3.Connection:
     return conn
 
 
+def ensure_schema(conn: sqlite3.Connection) -> None:
+    """Az új táblák és törzsadatok létrehozása (idempotens: IF NOT EXISTS / OR IGNORE)."""
+    db_dir = PROJECT_ROOT / "backend" / "src" / "db"
+    for name in ("schema.sql", "seed.sql"):
+        conn.executescript((db_dir / name).read_text(encoding="utf-8"))
+
+
 def ensure_download_dir() -> Path:
     """Letöltési mappa létrehozása ha nem létezik."""
     DOWNLOAD_DIR.mkdir(parents=True, exist_ok=True)
@@ -54,6 +62,8 @@ PARTY_NAME_MAP: dict[str, str] = {
     "fidesz-magyar polgári szövetség-kdnp": "fidesz_kdnp",
     "fidesz": "fidesz_kdnp",
     "fidesz-mps": "fidesz_kdnp",
+    "kereszténydemokrata néppárt": "fidesz_kdnp",
+    "kdnp": "fidesz_kdnp",
     "fidesz-kdnp-összefogás": "fidesz_kdnp",
     # Tisza — hivatalos szervezetnév 2026: "Tisztelet és Szabadság Párt"
     "tisztelet és szabadság párt": "tisza",
@@ -87,6 +97,9 @@ PARTY_NAME_MAP: dict[str, str] = {
     "dk-jobbik-momentum-mszp-lmp-párbeszéd": "egyseges_ellenzek",
     "dk-jobbik-momentum-mszp-lmp": "egyseges_ellenzek",
     "dk-mszp-párbeszéd-momentum-jobbik-lmp": "egyseges_ellenzek",
+    "demokratikus koalíció-jobbik magyarországért mozgalom-momentum mozgalom-magyar szocialista párt-lmp - magyarország zöld pártja-párbeszéd magyarországért párt": "egyseges_ellenzek",
+    # MSZP–Párbeszéd közös lista (2018), hivatalos hosszú név
+    "magyar szocialista párt-párbeszéd magyarországért párt": "mszp",
     # Momentum
     "momentum mozgalom": "other",
     "momentum": "other",
@@ -111,11 +124,13 @@ def normalize_party_name(name: str) -> str:
     # Direkt keresés
     if normalized in PARTY_NAME_MAP:
         return PARTY_NAME_MAP[normalized]
-    # Részleges egyezés — a leghosszabb kulcs nyer (pontosabb egyezés)
+    # Részleges egyezés — a leghosszabb, TELJES SZÓKÉNT szereplő kulcs nyer. Fordított
+    # irányban (a név egy kulcs része) nem keresünk: így került korábban a "-", az "NP"
+    # és a "NÉP" (Normális Élet Pártja) a Fidesz-KDNP-hez.
     best_match = None
     best_len = 0
     for key, party_id in PARTY_NAME_MAP.items():
-        if key in normalized or normalized in key:
+        if re.search(rf"(?<!\w){re.escape(key)}(?!\w)", normalized):
             if len(key) > best_len:
                 best_match = party_id
                 best_len = len(key)
@@ -137,6 +152,14 @@ def download_file(url: str, filename: str, force: bool = False) -> Path:
     Ha már létezik és force=False, nem tölti le újra.
     """
     import requests
+
+    # A valasztas.hu tanúsítványát (e-Szigno) nem minden certifi verzió ismeri:
+    # ha elérhető, az operációs rendszer tanúsítványtárát használjuk.
+    try:
+        import truststore
+        truststore.inject_into_ssl()
+    except ImportError:
+        pass
 
     dest = ensure_download_dir() / filename
     if dest.exists() and not force:

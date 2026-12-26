@@ -6,6 +6,8 @@ interface HungaryMapProps {
   partyColors: Record<string, string>;
   partyNames: Record<string, string>;
   onOevkClick?: (oevkId: string, displayName: string, county: string) => void;
+  /** Kiemelt (fehér keretes) körzetek, pl. ahol a modell tévedett */
+  highlightIds?: ReadonlySet<string>;
 }
 
 interface GeoFeature {
@@ -61,7 +63,7 @@ function getColorWithAlpha(color: string, margin: number): string {
   return color + Math.round(a * 255).toString(16).padStart(2, '0');
 }
 
-export default function HungaryMap({ oevkResults, partyColors, partyNames, onOevkClick }: HungaryMapProps) {
+export default function HungaryMap({ oevkResults, partyColors, partyNames, onOevkClick, highlightIds }: HungaryMapProps) {
   const [geojson, setGeojson] = useState<GeoCollection | null>(null);
   const [hoveredOevk, setHoveredOevk] = useState<string | null>(null);
   const [tooltipPos, setTooltipPos] = useState({ x: 0, y: 0 });
@@ -89,6 +91,13 @@ export default function HungaryMap({ oevkResults, partyColors, partyNames, onOev
       return { feature, pathD };
     });
   }, [geojson, view]);
+
+  // A kiemelt körzetek kerülnek felülre, hogy a szomszédok ne takarják a keretüket
+  const orderedPaths = useMemo(() => {
+    if (!highlightIds?.size) return featurePaths;
+    const isHighlighted = (p: (typeof featurePaths)[number]) => highlightIds.has(p.feature.properties.oevk_id);
+    return [...featurePaths.filter(p => !isHighlighted(p)), ...featurePaths.filter(isHighlighted)];
+  }, [featurePaths, highlightIds]);
 
   const hoveredData = useMemo(() => {
     if (!hoveredOevk) return null;
@@ -235,7 +244,7 @@ export default function HungaryMap({ oevkResults, partyColors, partyNames, onOev
         >
           <rect x="0" y="0" width={SVG_W} height={SVG_H} fill="#111827" rx="8" />
 
-          {featurePaths.map(({ feature, pathD }) => {
+          {orderedPaths.map(({ feature, pathD }) => {
             const oevkId = feature.properties.oevk_id;
             const result = resultMap.get(oevkId);
             const winnerColor = result ? (partyColors[result.winner_party] || '#555') : '#333';
@@ -247,8 +256,8 @@ export default function HungaryMap({ oevkResults, partyColors, partyNames, onOev
                 key={oevkId}
                 d={pathD}
                 fill={fillColor}
-                stroke={isHovered ? '#fff' : '#1f2937'}
-                strokeWidth={isHovered ? 2 : 0.5}
+                stroke={isHovered || highlightIds?.has(oevkId) ? '#fff' : '#1f2937'}
+                strokeWidth={isHovered || highlightIds?.has(oevkId) ? 2 : 0.5}
                 className="cursor-pointer"
                 opacity={hoveredOevk && !isHovered ? 0.5 : 1}
                 onMouseEnter={() => { if (!isDragging.current) setHoveredOevk(oevkId); }}

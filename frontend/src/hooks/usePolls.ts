@@ -40,7 +40,7 @@ export function usePolls() {
     }
   }, []);
 
-  const fetchTrend = useCallback(async (basis = 'biztos_partvalaszto') => {
+  const fetchTrend = useCallback(async (basis = 'partvalaszto') => {
     setLoading(true);
     setError(null);
     try {
@@ -73,7 +73,9 @@ export function usePolls() {
           const val = values[j];
           // Számszerű értékek detektálása (párt oszlopok)
           if (!['date', 'institute', 'basis', 'source_url'].includes(headers[j])) {
-            row[headers[j]] = parseFloat(val) || 0;
+            // Üres cella = nincs adat (nem 0%)
+            const num = parseFloat(val);
+            if (!isNaN(num)) row[headers[j]] = num;
           } else {
             row[headers[j]] = val;
           }
@@ -87,7 +89,10 @@ export function usePolls() {
         body: JSON.stringify({ rows }),
       });
 
-      if (!res.ok) throw new Error('Import sikertelen');
+      if (!res.ok) {
+        const body = await res.json().catch(() => null);
+        throw new Error(body?.error || 'Import sikertelen');
+      }
       const result = await res.json();
       return result as { imported: number; errors: string[] };
     } catch (err) {

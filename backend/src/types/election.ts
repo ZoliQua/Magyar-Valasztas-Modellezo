@@ -174,3 +174,59 @@ export interface MpRoster {
   /** Aktuális frakciólétszám pártonként */
   seatsByParty: Record<string, number>;
 }
+
+// Bizonytalansági (Monte Carlo) futtatás paraméterei
+export interface UncertaintyOptions {
+  runs: number;
+  /** Az országos listás arányok hibájának szórása (százalékpont, 50%-os pártnál) */
+  nationalSigma: number;
+  /** A körzeti eltérések szórása (százalékpont, 50%-os pártnál) */
+  oevkSigma: number;
+  /** Az álvéletlen-generátor magja — azonos bemenettel reprodukálható */
+  seed: number;
+}
+
+export interface UncertaintyResult {
+  options: UncertaintyOptions;
+  seats: Array<{
+    party_id: string;
+    p5: number; p25: number; median: number; p75: number; p95: number; mean: number;
+  }>;
+  majorityThreshold: number;
+  supermajorityThreshold: number;
+  majorityProbability: Record<string, number>;
+  supermajorityProbability: Record<string, number>;
+  noMajorityProbability: number;
+  oevkWinProbability: Array<{ oevk_id: string; display_name: string; probabilities: Record<string, number> }>;
+}
+
+/** A visszamérés bemenete: a tényleges listás eredmény vagy a kutatások átlaga */
+export type BacktestInputSource = 'tenyleges' | 'kutatas';
+
+export interface BacktestResult {
+  year: number;
+  baseYear: number;
+  source: BacktestInputSource;
+  input: SimulationInput;
+  pollAverage: { shares: Record<string, number>; pollCount: number } | null;
+  actualListShares: Record<string, number>;
+  /** Projekció */
+  model: SimulationResult;
+  /** Hivatalos eredmény */
+  actual: SimulationResult;
+  oevks: Array<{
+    oevk_id: string;
+    display_name: string;
+    county: string;
+    model_winner: string;
+    actual_winner: string;
+    hit: boolean;
+    model_margin: number;
+    actual_margin: number;
+    model_shares: Record<string, number>;
+    actual_shares: Record<string, number>;
+  }>;
+  hits: number;
+  partyErrors: Array<{ party_id: string; bias: number; mae: number; rmse: number; residualSd: number }>;
+  calibratedOevkSigma: number;
+}

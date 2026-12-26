@@ -7,7 +7,7 @@ interface SwingSlidersProps {
 }
 
 export default function SwingSliders({ parties, swings, onSwingChange }: SwingSlidersProps) {
-  const mainParties = parties.filter(p => !['other', 'mszp', 'jobbik', 'lmp', 'egyseges_ellenzek'].includes(p.id));
+  const mainParties = parties.filter(p => ['fidesz_kdnp', 'tisza', 'mi_hazank', 'dk', 'mkkp'].includes(p.id));
 
   return (
     <div className="space-y-3">
