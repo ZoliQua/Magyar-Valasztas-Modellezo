@@ -1,0 +1,24 @@
+cff-version: 1.2.0
+message: If you use this software, please cite it as below.
+title: Magyar Választási Modellező
+abstract: >-
+  Interactive model of the Hungarian parliamentary election: seat allocation with
+  the D'Hondt method and fragment votes, constituency map, official results,
+  backtest with uncertainty, and opinion polls before and after the 2026 election.
+type: software
+authors:
+  - family-names: Dul
+    given-names: Zoltán
+    orcid: https://orcid.org/0000-0002-9523-3450
+version: 1.3.0
+date-released: 2026-12-27
+license: MIT
+repository-code: https://github.com/ZoliQua/Magyar-Valasztas-Modellezo
+url: https://magyar-valasztas.vercel.app
+keywords:
+  - elections
+  - Hungary
+  - D'Hondt method
+  - seat allocation
+  - opinion polls
+  - simulation

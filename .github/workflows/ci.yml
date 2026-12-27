@@ -24,6 +24,16 @@ jobs:
         with:
           node-version: 22
           cache: npm
+      - name: Verzióemelés és változásnapló
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          if [ -n "$BASE_REF" ]; then
+            git fetch --depth=1 origin "$BASE_REF"
+            node scripts/check-version.mjs FETCH_HEAD
+          else
+            node scripts/check-version.mjs
+          fi
       - run: npm ci
       - name: Backend tesztek
         run: npm test

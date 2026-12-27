@@ -45,6 +45,9 @@ def ensure_schema(conn: sqlite3.Connection) -> None:
     db_dir = PROJECT_ROOT / "backend" / "src" / "db"
     for name in ("schema.sql", "seed.sql"):
         conn.executescript((db_dir / name).read_text(encoding="utf-8"))
+    # Régebbi adatbázis: a CREATE TABLE IF NOT EXISTS nem ad hozzá új oszlopot
+    if "reference_url" not in {row[1] for row in conn.execute("PRAGMA table_info(polls)")}:
+        conn.execute("ALTER TABLE polls ADD COLUMN reference_url TEXT")
 
 
 def ensure_download_dir() -> Path:

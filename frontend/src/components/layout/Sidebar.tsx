@@ -27,6 +27,15 @@ export default function Sidebar() {
           </NavLink>
         ))}
       </nav>
+      <a
+        href="https://github.com/ZoliQua/Magyar-Valasztas-Modellezo/blob/main/CHANGELOG.md"
+        target="_blank"
+        rel="noopener noreferrer"
+        title="Változásnapló"
+        className="fixed bottom-3 left-7 text-xs text-gray-500 hover:text-gray-300 font-data"
+      >
+        v{__APP_VERSION__}
+      </a>
     </aside>
   );
 }

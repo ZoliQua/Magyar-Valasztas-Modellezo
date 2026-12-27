@@ -116,6 +116,11 @@ Primary goals:
 - Do not let previous failed attempts drive the final implementation
 - Prefer a fresh, focused solution over patching a polluted direction
 
+## Versioning
+- Every update that goes to `main` raises the version: a patch step (`npm run verzio`) by default, a minor step for a new page or feature
+- The root `package.json` is the source of the version shown at the bottom left of the app; the workspaces, `package-lock.json` and `CITATION.cff` must match it
+- Every version gets an entry in `CHANGELOG.md` (Hungarian); CI (`scripts/check-version.mjs`) rejects a pull request without the bump or the entry
+
 ## Output Expectations
 For non-trivial implementation tasks, prefer this structure:
 1. Plan

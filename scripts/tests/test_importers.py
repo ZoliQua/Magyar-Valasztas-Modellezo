@@ -9,7 +9,7 @@ from bs4 import BeautifulSoup
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from common import normalize_party_name  # noqa: E402
 from import_oevk_remap import contains, parse_polygon  # noqa: E402
-from import_polls import expand_grid, identify_party_columns, parse_date, parse_party_values, NATIONAL_TABLE  # noqa: E402
+from import_polls import expand_grid, identify_party_columns, parse_date, parse_party_values, prepare_after, NATIONAL_TABLE  # noqa: E402
 
 
 class PartyNames(unittest.TestCase):
@@ -69,6 +69,24 @@ class PollTables(unittest.TestCase):
             self.assertTrue(NATIONAL_TABLE.match(title), title)
         for title in ("Budapest", "Seat projections", "Vas OEVK 2", "Coalition scenario polling"):
             self.assertFalse(NATIONAL_TABLE.match(title), title)
+
+    def test_date_without_space_before_year(self):
+        self.assertEqual(parse_date("27 Apr–2 May2026"), "2026-05-02")
+        self.assertEqual(parse_date("18–20 Dec2026"), "2026-12-20")
+
+    def test_after_election_basis(self):
+        def poll(date, institute):
+            return {"date": date, "institute": institute, "basis": "partvalaszto",
+                    "sample_size": 1000, "affiliation": "kormanyparti", "parties": {}}
+        result = prepare_after([
+            poll("2026-04-11", "Medián"), poll("2026-04-20", "Medián"), poll("2026-05-02", "Medián"),
+            poll("2026-10-16", "Nézőpont Intézet"), poll("2026-10-16", "Ismeretlen Intézet"),
+        ])
+        self.assertEqual([(p["date"], p["basis"]) for p in result], [
+            ("2026-04-20", "partvalaszto"), ("2026-05-02", "biztos_partvalaszto"),
+            ("2026-10-16", "partvalaszto"),
+        ])
+        self.assertTrue(all(p["affiliation"] is None for p in result))
 
 
 class Geometry(unittest.TestCase):

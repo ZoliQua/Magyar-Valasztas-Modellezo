@@ -111,7 +111,8 @@ CREATE TABLE IF NOT EXISTS polls (
   affiliation TEXT,
   sample_size INTEGER,
   margin_of_error REAL,
-  source_url TEXT,
+  source_url TEXT,          -- honnan importáltuk (gyűjtőoldal vagy CSV)
+  reference_url TEXT,       -- a kutatás eredeti közleménye
   FOREIGN KEY (party_id) REFERENCES parties(id)
 );
 

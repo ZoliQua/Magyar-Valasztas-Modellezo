@@ -2,14 +2,14 @@
 """
 Közvélemény-kutatások scraping-je az angol Wikipediáról és importálása.
 
-Forrás: https://en.wikipedia.org/wiki/Opinion_polling_for_the_2026_Hungarian_parliamentary_election
-
-Táblák:
-- Table 1: "2026 campaign period" — 5 fő párt, affiliáció, mintaméret
-- Table 2: "2024-2026" — 15 párt oszlop, részletesebb
+Két forrásoldal, a 2026. április 12-i választás előtti és utáni kutatásokkal:
+- https://en.wikipedia.org/wiki/Opinion_polling_for_the_2026_Hungarian_parliamentary_election
+- https://en.wikipedia.org/wiki/Opinion_polling_for_the_2030_Hungarian_parliamentary_election
 
 Futtatás:
-    cd scripts && python import_polls.py
+    cd scripts && python import_polls.py            # mindkét időszak
+    python import_polls.py --elott | --utan         # csak az egyik
+    python import_polls.py --cached                 # letöltés nélkül, a gyorsítótárból
 """
 
 import re
@@ -19,9 +19,37 @@ from common import ensure_schema, get_db, log, download_file
 
 WIKI_URL = "https://en.wikipedia.org/wiki/Opinion_polling_for_the_2026_Hungarian_parliamentary_election"
 
+# A 2026-os választás utáni kutatások (a következő választás oldala)
+WIKI_URL_AFTER = "https://en.wikipedia.org/wiki/Opinion_polling_for_the_2030_Hungarian_parliamentary_election"
+ELECTION_DAY = "2026-04-12"
+
 # A forrás szerint: "percentage of party voters ... undecided responses are removed",
 # azaz a bizonytalanok nélküli, pártválasztó bázis.
 BASIS = "partvalaszto"
+
+# A választás utáni oldal minden sort egységesen "party voters"-ként közöl, de az intézetek
+# saját közleményei szerint a legtöbb szám a szűkebb, biztos szavazó pártválasztó bázisra
+# vonatkozik (ellenőrizve: 2026. december). Ismeretlen intézetnél nem találgatunk: a sor
+# kimarad, amíg a bázisát az eredeti közleményből fel nem vesszük ide.
+BASIS_AFTER: dict[str, str] = {
+    "Medián": "biztos_partvalaszto",
+    "Závecz Research": "biztos_partvalaszto",
+    "Publicus": "biztos_partvalaszto",
+    "Republikon Intézet": "biztos_partvalaszto",
+    "21 Kutatóközpont": "biztos_partvalaszto",
+    "Europion": "biztos_partvalaszto",
+    "IDEA Intézet": "biztos_partvalaszto",
+    # Az intézet a teljes népességet közli; a forrás ebből számolja a bizonytalanok nélküli arányt
+    "Nézőpont Intézet": "partvalaszto",
+}
+
+# Kivételek: (utolsó felmérési nap, intézet) → eltérés a forrásoldaltól, az eredeti közlemény alapján
+OVERRIDES_AFTER: dict[tuple[str, str], dict] = {
+    # HVG, 2026.04.22.: a 66% a "pártot választani tudók" körében mért érték
+    ("2026-04-20", "Medián"): {"basis": "partvalaszto"},
+    # publicus.hu: "1001 fős telefonos felmérés" (a Wikipedián 1006)
+    ("2026-10-16", "Publicus"): {"sample_size": 1001},
+}
 
 # Oszlopfejlécek → parties.id leképezés
 HEADER_PARTY_MAP: dict[str, str] = {
@@ -115,7 +143,7 @@ def parse_date(text: str) -> str | None:
     }
 
     # "27-30 Mar 2026", "27 Mar 2026", "30 Dec 2025 – 6 Jan 2026": a felmérés utolsó napja
-    for day, month_name, year in reversed(re.findall(r"(\d{1,2})\s*([^\W\d]+)\s+(\d{4})", text)):
+    for day, month_name, year in reversed(re.findall(r"(\d{1,2})\s*([^\W\d]+)\s*(\d{4})", text)):
         month = months.get(month_name.lower())
         if month:
             return f"{year}-{month}-{day.zfill(2)}"
@@ -265,11 +293,11 @@ KNOWN_AFFILIATIONS: dict[str, str] = {
 }
 
 
-def scrape_en_wiki() -> list[dict]:
+def scrape_en_wiki(url: str = WIKI_URL, filename: str = "wiki_polls_2026_en.html") -> list[dict]:
     """Angol Wikipedia közvélemény-kutatási táblázatok scraping-je."""
     log.info("Angol Wikipedia oldal letöltése...")
     # --cached: a korábban letöltött oldalból dolgozik (reprodukálható újraimport)
-    path = download_file(WIKI_URL, "wiki_polls_2026_en.html", force="--cached" not in sys.argv)
+    path = download_file(url, filename, force="--cached" not in sys.argv)
 
     with open(path, "r", encoding="utf-8") as f:
         html = f.read()
@@ -350,7 +378,7 @@ def scrape_en_wiki() -> list[dict]:
         log.info(f"  Tábla #{table_idx}: {len(party_cols)} párt: {list(party_cols.values())}, {len(rows)} sor")
 
         # Adatsorok
-        for row in expand_grid(rows)[2:]:
+        for tr, row in list(zip(rows, expand_grid(rows)))[2:]:
             if len(row) != len(header_texts):
                 continue
             cell_texts = [text for text, _ in row]
@@ -414,18 +442,45 @@ def scrape_en_wiki() -> list[dict]:
                     "sample_size": sample_size,
                     "affiliation": affiliation,
                     "parties": parties,
+                    "reference_url": external_link(tr),
                 })
 
     return all_polls
 
 
-def import_polls_to_db(polls: list[dict]):
-    """Adatok importálása az adatbázisba."""
+def external_link(tr) -> str | None:
+    """A kutatás eredeti közleményének linkje (az intézet nevére tett külső hivatkozás)."""
+    for a in tr.find_all("a", class_="external", href=True):
+        if a["href"].startswith(("https://", "http://")):
+            return a["href"]
+    return None
+
+
+def prepare_after(polls: list[dict]) -> list[dict]:
+    """
+    A választás utáni sorok bázisának és kivételeinek beállítása. A választás előtti
+    "kormánypárti / független" besorolás a kormányváltás után félrevezető, ezért üres.
+    """
+    result = []
+    for poll in polls:
+        if poll["date"] <= ELECTION_DAY:
+            continue
+        basis = BASIS_AFTER.get(poll["institute"])
+        if basis is None:
+            log.warning(f"  Kihagyva (ismeretlen bázisú intézet, vedd fel a BASIS_AFTER-be): "
+                        f"{poll['date']} {poll['institute']}")
+            continue
+        result.append({**poll, "basis": basis, "affiliation": None,
+                       **OVERRIDES_AFTER.get((poll["date"], poll["institute"]), {})})
+    return result
+
+
+def import_polls_to_db(polls: list[dict], source_url: str = WIKI_URL):
+    """Adatok importálása az adatbázisba; csak az adott forrásoldal korábbi sorait cseréli."""
     conn = get_db()
     ensure_schema(conn)
 
-    # Korábbi scrape-elt adatok törlése (Wikipedia forrásúak)
-    conn.execute("DELETE FROM polls WHERE source_url LIKE '%wikipedia%'")
+    conn.execute("DELETE FROM polls WHERE source_url = ?", (source_url,))
 
     inserted = 0
     skipped = 0
@@ -451,10 +506,11 @@ def import_polls_to_db(polls: list[dict]):
 
             conn.execute(
                 """INSERT INTO polls
-                   (poll_date, institute, basis, party_id, support_pct, affiliation, sample_size, margin_of_error, source_url)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                   (poll_date, institute, basis, party_id, support_pct, affiliation, sample_size, margin_of_error, source_url, reference_url)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 (poll["date"], poll["institute"], poll["basis"], party_id, pct,
-                 poll.get("affiliation"), poll.get("sample_size"), None, WIKI_URL)
+                 poll.get("affiliation"), poll.get("sample_size"), None, source_url,
+                 poll.get("reference_url"))
             )
             inserted += 1
 
@@ -473,22 +529,27 @@ def import_polls_to_db(polls: list[dict]):
     return inserted, skipped
 
 
-def main():
-    log.info("=== Közvélemény-kutatások importálása (EN Wikipedia) ===")
-
-    polls = scrape_en_wiki()
-    log.info(f"  {len(polls)} kutatási rekord kinyerve")
-
+def run(label: str, polls: list[dict], source_url: str) -> None:
+    log.info(f"  {label}: {len(polls)} kutatási rekord kinyerve")
     if not polls:
         log.warning("Nem sikerült kutatási adatokat kinyerni!")
         return
-
-    # Példák
     for p in polls[:3]:
         log.info(f"  Példa: {p['date']} | {p['institute']} | {p['parties']}")
-
-    inserted, skipped = import_polls_to_db(polls)
+    inserted, skipped = import_polls_to_db(polls, source_url)
     log.info(f"  {inserted} új adat importálva, {skipped} duplikátum kihagyva")
+
+
+def main():
+    log.info("=== Közvélemény-kutatások importálása (EN Wikipedia) ===")
+
+    only_before, only_after = "--elott" in sys.argv, "--utan" in sys.argv
+    if not only_after:
+        run("választás előtt", scrape_en_wiki(), WIKI_URL)
+    if not only_before:
+        after = prepare_after(scrape_en_wiki(WIKI_URL_AFTER, "wiki_polls_2030_en.html"))
+        run("választás után", after, WIKI_URL_AFTER)
+
     log.info("Kész!")
 
 

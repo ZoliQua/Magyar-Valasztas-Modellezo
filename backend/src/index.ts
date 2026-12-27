@@ -46,7 +46,7 @@ app.use('/api/backtest', backtestRouter);
 
 // Egészségügyi ellenőrzés
 app.get('/api/health', (_req, res) => {
-  res.json({ status: 'ok', version: '0.1.0' });
+  res.json({ status: 'ok' });
 });
 
 // Ismeretlen API útvonal és hibakezelés: JSON válasz, belső részletek (stack trace) nélkül

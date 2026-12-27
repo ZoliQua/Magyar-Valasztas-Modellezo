@@ -1,13 +1,33 @@
-import { Router } from 'express';
+import { Router, Request, Response } from 'express';
 import { getDb, READ_ONLY } from '../db/database';
+import { ELECTION_DAY_2026 } from '../services/backtest';
 
 export const pollsRouter = Router();
 
+/** ?phase=elott|utan — a 2026-os választás napja előtti / utáni kutatások */
+const PHASE_FILTER: Record<string, string> = {
+  elott: ' AND poll_date < ?',
+  utan: ' AND poll_date > ?',
+};
+
+/** Az időszak SQL-szűrője; phase nélkül üres, ismeretlen értéknél 400-as válasz és null. */
+function phaseFilter(req: Request, res: Response): { sql: string; params: string[] } | null {
+  const phase = req.query.phase as string | undefined;
+  if (phase === undefined) return { sql: '', params: [] };
+  if (!Object.hasOwn(PHASE_FILTER, phase)) {
+    res.status(400).json({ error: 'Érvénytelen phase (elott vagy utan)' });
+    return null;
+  }
+  return { sql: PHASE_FILTER[phase], params: [ELECTION_DAY_2026] };
+}
+
 // GET /api/polls — Közvélemény-kutatások
 pollsRouter.get('/', (req, res) => {
+  const phase = phaseFilter(req, res);
+  if (!phase) return;
   const db = getDb();
-  let query = 'SELECT * FROM polls WHERE 1=1';
-  const params: unknown[] = [];
+  let query = `SELECT * FROM polls WHERE 1=1${phase.sql}`;
+  const params: unknown[] = [...phase.params];
 
   if (req.query.institute) {
     query += ' AND institute = ?';
@@ -32,19 +52,21 @@ pollsRouter.get('/', (req, res) => {
 });
 
 // GET /api/polls/trend — Trend adatok (idősor)
-// ?basis=...  ?affiliation=kormanyparti|fuggetlen|all  ?institute=Medián
+// ?phase=elott|utan  ?basis=...  ?affiliation=kormanyparti|fuggetlen|all  ?institute=Medián
 pollsRouter.get('/trend', (req, res) => {
+  const phase = phaseFilter(req, res);
+  if (!phase) return;
   const db = getDb();
   const basis = (req.query.basis as string) || 'partvalaszto';
   const affiliation = req.query.affiliation as string | undefined;
   const institute = req.query.institute as string | undefined;
 
   let query = `
-    SELECT poll_date, institute, affiliation, party_id, support_pct
+    SELECT poll_date, institute, affiliation, party_id, support_pct, sample_size, reference_url
     FROM polls
-    WHERE basis = ?
+    WHERE basis = ?${phase.sql}
   `;
-  const params: unknown[] = [basis];
+  const params: unknown[] = [basis, ...phase.params];
 
   if (affiliation && affiliation !== 'all') {
     query += ' AND affiliation = ?';
@@ -60,15 +82,19 @@ pollsRouter.get('/trend', (req, res) => {
   res.json(polls);
 });
 
-// GET /api/polls/institutes — Egyedi intézetek listája affiliációval
-pollsRouter.get('/institutes', (_req, res) => {
+// GET /api/polls/institutes — Intézetek affiliációval, bázisonkénti kutatásszámmal
+// ?phase=elott|utan
+pollsRouter.get('/institutes', (req, res) => {
+  const phase = phaseFilter(req, res);
+  if (!phase) return;
   const db = getDb();
   const rows = db.prepare(`
-    SELECT institute, affiliation, COUNT(DISTINCT poll_date) as poll_count
+    SELECT institute, affiliation, basis, COUNT(DISTINCT poll_date) as poll_count
     FROM polls
-    GROUP BY institute, affiliation
-    ORDER BY poll_count DESC
-  `).all();
+    WHERE 1=1${phase.sql}
+    GROUP BY institute, affiliation, basis
+    ORDER BY poll_count DESC, institute
+  `).all(...phase.params);
   res.json(rows);
 });
 
