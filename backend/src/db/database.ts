@@ -57,6 +57,11 @@ export function initDb(): void {
 
   const schema = fs.readFileSync(SCHEMA_PATH, 'utf-8');
   database.exec(schema);
+  // Régebbi adatbázis: a CREATE TABLE IF NOT EXISTS nem ad hozzá új oszlopot
+  const pollColumns = database.pragma('table_info(polls)') as Array<{ name: string }>;
+  if (!pollColumns.some(c => c.name === 'reference_url')) {
+    database.exec('ALTER TABLE polls ADD COLUMN reference_url TEXT');
+  }
 
   const seed = fs.readFileSync(SEED_PATH, 'utf-8');
   database.exec(seed);

@@ -87,6 +87,23 @@ describe('adatintegritás', () => {
   });
 });
 
+describe('választás utáni kutatások', () => {
+  const rows = getDb().prepare(`
+    SELECT poll_date, institute, basis, affiliation, reference_url FROM polls WHERE poll_date > '2026-04-12'
+  `).all() as Array<Record<string, string | null>>;
+
+  it('mindegyiknek van eredeti forrása, és nincs rajta választás előtti besorolás', () => {
+    expect(new Set(rows.map(r => `${r.poll_date}|${r.institute}`)).size).toBeGreaterThanOrEqual(41);
+    expect(rows.filter(r => !/^https?:\/\//.test(r.reference_url ?? ''))).toEqual([]);
+    expect(rows.filter(r => r.affiliation !== null)).toEqual([]);
+  });
+
+  it('a Nézőpont (teljes népességből számolt) adatai nem keverednek a biztos szavazókéval', () => {
+    const bases = new Set(rows.filter(r => r.institute === 'Nézőpont Intézet').map(r => r.basis));
+    expect([...bases]).toEqual(['partvalaszto']);
+  });
+});
+
 describe('modell kontra valóság', () => {
   const db = getDb();
 
@@ -112,6 +129,14 @@ describe('modell kontra valóság', () => {
       "SELECT MAX(poll_date) AS last FROM polls WHERE poll_date < '2026-04-12'"
     ).get() as { last: string };
     expect(last >= '2026-04-05').toBe(true);
+  });
+
+  it('a választás utáni kutatások nem kerülnek a visszamérés átlagába', () => {
+    const { n } = db.prepare(`
+      SELECT COUNT(DISTINCT poll_date || institute) AS n FROM polls
+      WHERE basis = 'partvalaszto' AND poll_date >= '2026-03-13' AND poll_date < '2026-04-12'
+    `).get() as { n: number };
+    expect(computeBacktest(2026, 'kutatas')!.pollAverage!.pollCount).toBe(n);
   });
 
   it('ismeretlen évre null', () => expect(computeBacktest(2022, 'tenyleges')).toBeNull());

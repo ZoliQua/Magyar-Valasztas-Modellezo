@@ -9,12 +9,15 @@ import { createNormal, createRandom, shareScale } from './uncertainty';
 const POLL_WINDOW_DAYS = 30;
 const POLL_BASIS = 'partvalaszto';
 
+/** A 2026-os választás napja: ez választja el a választás előtti és utáni kutatásokat */
+export const ELECTION_DAY_2026 = '2026-04-12';
+
 const CALIBRATION_RUNS = 50;
 const CALIBRATION_SEED = 1;
 
 /** Visszamérhető választások: a bázisév és a választás napja */
 const BACKTESTS: Record<number, { baseYear: number; electionDay: string }> = {
-  2026: { baseYear: 2022, electionDay: '2026-04-12' },
+  2026: { baseYear: 2022, electionDay: ELECTION_DAY_2026 },
 };
 
 /**

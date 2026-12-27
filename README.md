@@ -1,8 +1,12 @@
 # 🇭🇺 Magyar Választási Modellező
 
-> 🗳️ Interaktív webalkalmazás a 2026-os magyar országgyűlési választás modellezéséhez
+> 🗳️ Interaktív webalkalmazás a magyar országgyűlési választás modellezéséhez: mandátumszámítás, hivatalos eredmények és közvélemény-kutatások a 2026-os választás előtt és után
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
+[![CI](https://github.com/ZoliQua/Magyar-Valasztas-Modellezo/actions/workflows/ci.yml/badge.svg)](https://github.com/ZoliQua/Magyar-Valasztas-Modellezo/actions/workflows/ci.yml)
+[![Verzió](https://img.shields.io/github/package-json/v/ZoliQua/Magyar-Valasztas-Modellezo?label=verzi%C3%B3)](./CHANGELOG.md)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](./LICENSE)
+
+**▶️ Élő alkalmazás / Live app: [magyar-valasztas.vercel.app](https://magyar-valasztas.vercel.app)**
 
 ---
 
@@ -29,9 +33,9 @@ A **Magyar Választási Modellező** egy teljes körű, interaktív dashboard a 
 - 🔁 **Képviselői változások** — az aktuális 199 képviselő név szerint a tényleges patkón, és a választás óta történt személycserék idővonala NVB-határozatokkal (29 csere; a frakcióarány változatlan)
 - 👤 **Valódi jelöltek** — 651 regisztrált 2026-os jelölt a vtr.valasztas.hu-ról
 - 📋 **Listás mandátumok** — kattintható pártlisták, OEVK győztesek automatikus kiszűrése
-- 📈 **Közvélemény-kutatások** — 252 kutatás trendje az angol Wikipediáról
 - 🎯 **Modell kontra valóság** — a modell visszamérése a hivatalos 2026-os eredményen, tényleges listás aránnyal vagy a kutatások átlagával, körzetenkénti eltéréssel
 - 🎲 **Bizonytalanság** — mandátumsávok és többségi esélyek 1000 reprodukálható véletlen futtatásból, állítható hibaszórással
+- 📈 **Közvélemény-kutatások** — külön nézetben a 2026-os választás előtti (252) és utáni (41) kutatások, bázis és intézet szerint szűrhetően, forráslinkekkel
 - 📜 **Történeti adatok** — 2014, 2018, 2022 választási eredmények
 - 🔍 **OEVK részletes panel** — jelölt nevek, történeti eredmények, 2026 projekció
 
@@ -108,8 +112,8 @@ python download_geojson.py
 # 2018-as és 2022-es eredmények átszámolása a 2026-os határokra (import_elections.py után)
 python import_oevk_remap.py
 
-# Közvélemény-kutatások (252 kutatás az EN Wikipediáról)
-python import_polls.py
+# Közvélemény-kutatások az EN Wikipediáról (252 a 2026-os választás előtt, 41 utána)
+python import_polls.py               # csak az egyik időszak: --elott vagy --utan
 
 cd ..
 ```
@@ -132,11 +136,12 @@ npm run dev
 │   │   ├── routes/             # API endpointok
 │   │   ├── services/           # D'Hondt, töredékszavazat, szimuláció
 │   │   └── types/              # TypeScript típusok
-│   └── data/                   # valasztas.db (generált)
+│   └── data/                   # valasztas.db (verziókövetett pillanatkép)
 ├── 📂 frontend/                # React + Vite + Tailwind
 │   └── src/
 │       ├── components/
 │       │   ├── simulation/     # Csúszkák, beállítások
+│       │   ├── backtest/       # Modell kontra valóság
 │       │   ├── results/        # Patkó, összesítő, OEVK tábla, lista panel
 │       │   ├── map/            # Interaktív Magyarország térkép
 │       │   ├── historical/     # Történeti összehasonlítás
@@ -153,9 +158,12 @@ npm run dev
 │   ├── import_candidates_2026.py # 2026-os egyéni jelöltek
 │   ├── import_list_candidates.py # Országos listajelöltek
 │   ├── download_geojson.py     # OEVK határok GeoJSON konvertálás
-│   └── import_polls.py         # Közvélemény-kutatások (EN Wikipedia)
+│   ├── import_mps_2026.py      # Képviselők és NVB-személycserék
+│   ├── import_polls.py         # Közvélemény-kutatások (EN Wikipedia)
+│   └── check-version.mjs       # Verzióemelés ellenőrzése (CI)
 ├── 📄 CLAUDE.md                # AI fejlesztési útmutató
 ├── 📄 PLAN-ELECTON-MODEL.md    # Eredeti projektterv
+├── 📄 CHANGELOG.md             # Változásnapló
 └── 📄 LICENSE                  # MIT
 ```
 
@@ -174,10 +182,11 @@ npm run dev
 | GET | `/api/backtest/2026?input=tenyleges\|kutatas` | Modell kontra valóság |
 | GET | `/api/oevk/definitions` | 106 OEVK definíció |
 | GET | `/api/oevk/:id/history` | OEVK történeti + jelölt adatok |
-| GET | `/api/polls` | Közvélemény-kutatások |
-| POST | `/api/polls/import` | CSV import |
-| GET | `/api/polls/trend` | Trend idősor |
-| POST | `/api/simulations` | Szimuláció mentése |
+| GET | `/api/polls?phase=elott\|utan` | Közvélemény-kutatások (a 2026-os választás előtt / után) |
+| POST | `/api/polls/import` | CSV import (csak helyben) |
+| GET | `/api/polls/trend?phase=elott\|utan&basis=…` | Trend idősor |
+| GET | `/api/polls/institutes?phase=elott\|utan` | Intézetek kutatásszámmal |
+| POST | `/api/simulations` | Szimuláció mentése (csak helyben) |
 | GET | `/api/simulations` | Mentett szimulációk |
 
 ## 📊 Adatforrások
@@ -189,11 +198,13 @@ npm run dev
 | 🏛️ [vtr.valasztas.hu/stat](https://vtr.valasztas.hu/stat) | 2026 OEVK definíciók + települések | JSON API |
 | 🏛️ [static.valasztas.hu](https://static.valasztas.hu/dyn/oevk_data/oevk.json) | OEVK határok (poligonok) | JSON |
 | 📦 [static.valasztas.hu](https://static.valasztas.hu/dyn/letoltesek/valasztasi_eredmenyek_1990-2024.zip) | 2014 és 2018 listás, 2018 és 2022 szavazóköri eredmények | ZIP → XLSX |
-| 📰 [EN Wikipedia](https://en.wikipedia.org/wiki/Opinion_polling_for_the_2026_Hungarian_parliamentary_election) | Közvélemény-kutatások (252) | HTML scraping |
+| 📰 EN Wikipedia: [választás előtt](https://en.wikipedia.org/wiki/Opinion_polling_for_the_2026_Hungarian_parliamentary_election), [választás után](https://en.wikipedia.org/wiki/Opinion_polling_for_the_2030_Hungarian_parliamentary_election) | Közvélemény-kutatások (252 + 41) | HTML scraping |
+
+A választás utáni kutatások bázisát az intézetek eredeti közleményei alapján soroltuk be: a legtöbb szám a **biztos szavazó pártválasztókra** vonatkozik, a Nézőponté a pártválasztókra. A különböző bázisú számok nem keverednek.
 
 ## ⚠️ Figyelmeztetés
 
-> Ez egy **modellező eszköz**, nem előrejelzés. A uniform swing modell feltételezi, hogy az országos változás minden körzetben egyformán érvényesül, ami a valóságban nem igaz. Az OEVK-szintű eredmények becslések, különösen a 2026-ra átrajzolt körzetekben. A közvélemény-kutatások mintavételi hibával terheltek.
+> Ez egy **modellező eszköz**, nem előrejelzés. A uniform swing modell feltételezi, hogy az országos változás minden körzetben egyformán érvényesül, ami a valóságban nem igaz. Az OEVK-szintű eredmények becslések, különösen a 2026-ra átrajzolt körzetekben. A közvélemény-kutatások becslések, mintavételi hibával terheltek.
 
 ## 🧪 Tesztek
 
@@ -213,6 +224,18 @@ A projekt Vercelen szerver nélküli (serverless) módban fut:
 - Az **adatbázis írásvédett**: a deploy egy beépített, kész SQLite pillanatképet tartalmaz (`backend/data/valasztas.db`), amelyet a függvény `readonly` módban nyit. Ezért a szimulációk *mentése* (POST `/api/simulations`) Vercelen nem érhető el — a számítás és minden lekérdezés viszont igen.
 
 A konfiguráció a `vercel.json`-ban van. Az adatok frissítéséhez futtasd újra a Python importot lokálisan, majd commiteld az új `backend/data/valasztas.db` pillanatképet.
+
+## 🔢 Verziózás
+
+Minden frissítés emeli a verziót: javításnál az utolsó, új funkciónál a középső szám nő. Az aktuális verzió az alkalmazás bal alsó sarkában látható, a változások a [CHANGELOG.md](./CHANGELOG.md)-ben vannak, a CI pedig ellenőrzi az emelést.
+
+## 🤝 Közreműködés
+
+[Közreműködési útmutató](./CONTRIBUTING.md) · [Közreműködők](./CONTRIBUTORS.md) · [Magatartási kódex](./CODE_OF_CONDUCT.hu.md) · [Biztonsági szabályzat](./SECURITY.md) · [Hivatkozás](./CITATION.cff)
+
+## 📄 Licenc
+
+A projekt [MIT licenc](./LICENSE) alatt érhető el.
 
 ---
 
@@ -234,7 +257,7 @@ The **Hungarian Election Modeler** is a comprehensive interactive dashboard for 
 - 📋 **List mandates** — clickable party lists, OEVK winners automatically filtered out
 - 🎯 **Model vs. reality** — backtest of the model against the official 2026 result, fed with actual list shares or the polling average, with per-constituency errors
 - 🎲 **Uncertainty** — seat ranges and majority odds from 1000 reproducible random runs with adjustable error sizes
-- 📈 **Opinion polls** — 252 polls trending from English Wikipedia
+- 📈 **Opinion polls** — separate views for polls before (252) and after (41) the 2026 election, filterable by base and institute, with source links
 - 📜 **Historical data** — 2014, 2018, 2022 election results
 - 🔍 **Constituency detail panel** — candidate names, historical results, 2026 projection
 
@@ -295,7 +318,7 @@ python import_list_candidates.py     # National list candidates (452 across 6 li
 python import_mps_2026.py            # 2026 MPs + later NVB seat changes (scripts/data/mp_changes_2026.json)
 python import_oevk_remap.py          # 2018/2022 results on 2026 boundaries (after import_elections.py)
 python download_geojson.py           # OEVK boundary GeoJSON (106 polygons)
-python import_polls.py               # Opinion polls (252 from EN Wikipedia)
+python import_polls.py               # Opinion polls (252 before, 41 after the 2026 election; --elott / --utan for one period)
 
 cd ..
 ```
@@ -309,6 +332,68 @@ npm run dev
 - 🖥️ Frontend: http://localhost:5173
 - ⚙️ Backend: http://localhost:3001
 
+## 📁 Project Structure
+
+```
+├── 📂 backend/                 # Express + TypeScript server
+│   ├── src/
+│   │   ├── db/                 # SQLite schema, seed, init
+│   │   ├── routes/             # API endpoints
+│   │   ├── services/           # D'Hondt, fragment votes, simulation
+│   │   └── types/              # TypeScript types
+│   └── data/                   # valasztas.db (committed snapshot)
+├── 📂 frontend/                # React + Vite + Tailwind
+│   └── src/
+│       ├── components/
+│       │   ├── simulation/     # Sliders, settings
+│       │   ├── backtest/       # Model vs. reality
+│       │   ├── results/        # Hemicycle, summary, constituency table, list panel
+│       │   ├── map/            # Interactive map of Hungary
+│       │   ├── historical/     # Historical comparison
+│       │   ├── polls/          # Opinion polls
+│       │   └── layout/         # Header, Sidebar
+│       ├── hooks/              # useSimulation, usePolls
+│       ├── services/           # API client
+│       └── data/               # hungary-oevk.json (GeoJSON)
+├── 📂 scripts/                 # Python data importers
+│   ├── common.py               # Shared: DB connection, party names
+│   ├── import_elections.py     # valasztas.hu VTR API + master ZIP
+│   ├── import_oevk_remap.py    # 2018/2022 on the 2026 boundaries
+│   ├── import_oevk_mapping.py  # 2026 constituency–settlement mapping
+│   ├── import_candidates_2026.py # 2026 constituency candidates
+│   ├── import_list_candidates.py # National list candidates
+│   ├── download_geojson.py     # Constituency boundary GeoJSON
+│   ├── import_mps_2026.py      # MPs and later seat changes
+│   ├── import_polls.py         # Opinion polls (EN Wikipedia)
+│   └── check-version.mjs       # Version bump check (CI)
+├── 📄 CLAUDE.md                # AI development guide
+├── 📄 PLAN-ELECTON-MODEL.md    # Original project plan
+├── 📄 CHANGELOG.md             # Changelog
+└── 📄 LICENSE                  # MIT
+```
+
+## 🔌 API Endpoints
+
+| Method | Path | Description |
+|---------|---------|--------|
+| GET | `/api/parties` | Parties |
+| GET | `/api/parties/:id/list-candidates` | National list candidates (constituency winners filtered out) |
+| GET | `/api/elections` | Election years |
+| GET | `/api/elections/:year/national-shares` | National list shares |
+| GET | `/api/elections/:year/actual-result` | Official result with seats (e.g. 2026) |
+| GET | `/api/elections/:year/oevk` | Constituency results |
+| POST | `/api/simulate` | Run a simulation |
+| POST | `/api/simulate/uncertainty` | Seat ranges and majority odds (Monte Carlo) |
+| GET | `/api/backtest/2026?input=tenyleges\|kutatas` | Model vs. reality |
+| GET | `/api/oevk/definitions` | 106 constituency definitions |
+| GET | `/api/oevk/:id/history` | Constituency history and candidates |
+| GET | `/api/polls?phase=elott\|utan` | Opinion polls (before / after the 2026 election) |
+| POST | `/api/polls/import` | CSV import (local only) |
+| GET | `/api/polls/trend?phase=elott\|utan&basis=…` | Trend series |
+| GET | `/api/polls/institutes?phase=elott\|utan` | Institutes with poll counts |
+| POST | `/api/simulations` | Save a simulation (local only) |
+| GET | `/api/simulations` | Saved simulations |
+
 ## 📊 Data Sources
 
 | Source | Data | Format |
@@ -318,11 +403,13 @@ npm run dev
 | 🏛️ [vtr.valasztas.hu/stat](https://vtr.valasztas.hu/stat) | 2026 OEVK definitions + settlements | JSON API |
 | 🏛️ [static.valasztas.hu](https://static.valasztas.hu/dyn/oevk_data/oevk.json) | OEVK boundaries (polygons) | JSON |
 | 📦 [static.valasztas.hu](https://static.valasztas.hu/dyn/letoltesek/valasztasi_eredmenyek_1990-2024.zip) | 2014 and 2018 list, 2018 and 2022 precinct results | ZIP → XLSX |
-| 📰 [EN Wikipedia](https://en.wikipedia.org/wiki/Opinion_polling_for_the_2026_Hungarian_parliamentary_election) | Opinion polls (252) | HTML scraping |
+| 📰 EN Wikipedia: [before](https://en.wikipedia.org/wiki/Opinion_polling_for_the_2026_Hungarian_parliamentary_election), [after the election](https://en.wikipedia.org/wiki/Opinion_polling_for_the_2030_Hungarian_parliamentary_election) | Opinion polls (252 + 41) | HTML scraping |
+
+The base of each post-election poll follows the institutes' own reports: most figures refer to **decided voters who are certain to vote**, those of Nézőpont to decided voters. Numbers on different bases are never mixed.
 
 ## ⚠️ Disclaimer
 
-> This is a **modeling tool**, not a forecast. The uniform swing model assumes national changes apply uniformly across all constituencies, which is not true in practice. Constituency-level results are estimates, especially in the 39 redrawn constituencies for 2026. Opinion polls are subject to sampling error.
+> This is a **modeling tool**, not a forecast. The uniform swing model assumes national changes apply uniformly across all constituencies, which is not true in practice. Constituency-level results are estimates, especially in the 39 redrawn constituencies for 2026. Opinion polls are estimates, subject to sampling error.
 
 ## 🧪 Tests
 
@@ -343,9 +430,17 @@ The project runs on Vercel in a serverless setup:
 
 Configuration lives in `vercel.json`. To refresh the data, re-run the Python import locally and commit the updated `backend/data/valasztas.db` snapshot.
 
+## 🔢 Versioning
+
+Every update raises the version: the last number for a fix, the middle one for a new feature. The current version is shown at the bottom left of the app, changes are listed in [CHANGELOG.md](./CHANGELOG.md) (in Hungarian), and CI checks the bump.
+
+## 🤝 Contributing
+
+[Contributing guide](./CONTRIBUTING.md) · [Contributors](./CONTRIBUTORS.md) · [Code of Conduct](./CODE_OF_CONDUCT.md) · [Security policy](./SECURITY.md) · [Citation](./CITATION.cff)
+
 ## 📄 License
 
-This project is licensed under the [MIT License](LICENSE).
+This project is licensed under the [MIT License](./LICENSE).
 
 ---
 
